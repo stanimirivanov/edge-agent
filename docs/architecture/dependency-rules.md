@@ -83,6 +83,7 @@ dependencies between workspace packages:
 | `edgeagent-gateway` | `edgeagent-contracts`, `edgeagent-service-runtime`, `edgeagent-outbox-postgres`, `edgeagent-research-application`, `edgeagent-telemetry` |
 | `edgeagent-research` | `edgeagent-contracts`, `edgeagent-service-runtime`, `edgeagent-research-application`, `edgeagent-research-domain`, `edgeagent-research-postgres`, `edgeagent-market-data-domain`, `edgeagent-inbox-postgres`, `edgeagent-outbox-postgres`, `edgeagent-outbox-relay`, `edgeagent-messaging`, `edgeagent-messaging-nats`, `edgeagent-telemetry` |
 | `edgeagent-audit-projector` | `edgeagent-contracts`, `edgeagent-service-runtime`, `edgeagent-audit-domain`, `edgeagent-research-application`, `edgeagent-inbox-postgres`, `edgeagent-messaging`, `edgeagent-messaging-nats`, `edgeagent-telemetry` |
+| `edgeagent-execution-simulator` | `edgeagent-contracts`, `edgeagent-service-runtime`, `edgeagent-simulation-domain`, `edgeagent-simulation-postgres` |
 | Other service composition roots | `edgeagent-contracts`, `edgeagent-service-runtime` |
 | `edgeagent-xtask` | None |
 
@@ -90,6 +91,9 @@ Development-only compositions support adapter and recovery conformance:
 
 - `edgeagent-event-spine-conformance` uses `edgeagent-audit-projector` in tests
   to verify persistence and backfill against the scoped account owner export;
+- `edgeagent-execution-simulator` uses `edgeagent-event-spine-conformance`,
+  `edgeagent-inbox-postgres`, and `edgeagent-outbox-postgres` in tests to
+  seed synthetic owner history for its socket proof;
 - `edgeagent-market-data` may use `edgeagent-event-spine-conformance` only in
   development, to reuse owned broker/process fault fixtures; production imports
   of conformance tooling remain forbidden;

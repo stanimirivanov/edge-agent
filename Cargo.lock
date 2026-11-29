@@ -730,7 +730,17 @@ name = "edgeagent-execution-simulator"
 version = "0.1.0"
 dependencies = [
  "edgeagent-contracts",
+ "edgeagent-event-spine-conformance",
+ "edgeagent-inbox-postgres",
+ "edgeagent-outbox-postgres",
  "edgeagent-service-runtime",
+ "edgeagent-simulation-domain",
+ "edgeagent-simulation-postgres",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
 ]
 
 [[package]]

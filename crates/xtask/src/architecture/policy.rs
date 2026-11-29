@@ -161,8 +161,17 @@ pub(super) const PACKAGE_POLICIES: &[PackagePolicy] = &[
     PackagePolicy {
         name: "edgeagent-execution-simulator",
         role: CrateRole::CompositionRoot,
-        normal: &["edgeagent-contracts", "edgeagent-service-runtime"],
-        development: NONE,
+        normal: &[
+            "edgeagent-contracts",
+            "edgeagent-service-runtime",
+            "edgeagent-simulation-domain",
+            "edgeagent-simulation-postgres",
+        ],
+        development: &[
+            "edgeagent-event-spine-conformance",
+            "edgeagent-inbox-postgres",
+            "edgeagent-outbox-postgres",
+        ],
         build: NONE,
     },
     PackagePolicy {

@@ -6,8 +6,8 @@ use edgeagent_contracts::audit::{
 };
 use edgeagent_messaging::HandlerFailure;
 use edgeagent_simulation_domain::{
-    ArtifactDigest,
-    risk::{RiskReason, RiskState},
+    ArtifactDigest, RetainedRunManifest, RunManifest,
+    risk::{RiskAccountId, RiskReason, RiskState},
 };
 use sqlx::{PgConnection, Postgres, Transaction};
 
@@ -30,6 +30,89 @@ impl std::fmt::Debug for AuditPage {
             .finish_non_exhaustive()
     }
 }
+/// Owner-configured read scope bound to an authenticated principal and frozen run.
+pub struct AccountHistory<'run> {
+    account: String,
+    principal: String,
+    configuration: ArtifactDigest,
+    manifest: HistoryManifest<'run>,
+}
+
+enum HistoryManifest<'run> {
+    Active(&'run RunManifest),
+    Retained(&'run RetainedRunManifest),
+}
+
+impl HistoryManifest<'_> {
+    fn digest(&self) -> ArtifactDigest {
+        match self {
+            Self::Active(manifest) => manifest.digest(),
+            Self::Retained(manifest) => manifest.digest(),
+        }
+    }
+
+    fn accepts_checkpoint(&self, bytes: &[u8]) -> bool {
+        match self {
+            Self::Active(manifest) => {
+                edgeagent_simulation_domain::Run::restore(manifest, bytes).is_ok()
+            }
+            Self::Retained(manifest) => manifest.accepts_checkpoint(bytes),
+        }
+    }
+}
+
+impl<'run> AccountHistory<'run> {
+    /// Bind trusted owner configuration and a principal verified by composition.
+    ///
+    /// # Errors
+    /// Rejects the reserved zero principal. The reader checks the current account
+    /// grant and configuration on every request.
+    pub fn new(
+        account: RiskAccountId,
+        principal: u128,
+        configuration: ArtifactDigest,
+        manifest: &'run RetainedRunManifest,
+    ) -> Result<Self, HandlerFailure> {
+        if principal == 0 {
+            return Err(permanent("audit_unauthorized"));
+        }
+        Ok(Self {
+            account: format!("{:032x}", account.get()),
+            principal: format!("{principal:032x}"),
+            configuration,
+            manifest: HistoryManifest::Retained(manifest),
+        })
+    }
+
+    /// Read a bounded, contiguous audit page after an exclusive cursor.
+    ///
+    /// # Errors
+    /// Refuses invalid bounds, disallowed access, a changed expected high-water
+    /// or unavailable/incomplete history.
+    pub async fn audit(
+        &self,
+        connection: &mut PgConnection,
+        after: Option<u64>,
+        limit: usize,
+        expected_high_water: Option<u64>,
+    ) -> Result<AuditPage, HandlerFailure> {
+        read_audit(connection, self, after, limit, expected_high_water).await
+    }
+}
+
+impl<'run> AdmissionContext<'run> {
+    /// Reuse the already verified admission scope for read-only history access.
+    #[must_use]
+    pub fn history(&self) -> AccountHistory<'run> {
+        AccountHistory {
+            account: self.account(),
+            principal: self.principal.clone(),
+            configuration: self.configuration,
+            manifest: HistoryManifest::Active(self.manifest),
+        }
+    }
+}
+
 /// Export through ExecutionSimulator's verified-principal composition, never a
 /// peer database login. Limit 1..=8, each record <=1 MiB. Start with `after=None`.
 /// Reuse the same account/run/configuration and fetch until the high-water mark.
@@ -43,32 +126,46 @@ pub async fn export_audit(
     after: Option<u64>,
     limit: usize,
 ) -> Result<AuditPage, HandlerFailure> {
+    context
+        .history()
+        .audit(connection, after, limit, None)
+        .await
+}
+
+async fn read_audit(
+    connection: &mut PgConnection,
+    context: &AccountHistory<'_>,
+    after: Option<u64>,
+    limit: usize,
+    expected_high_water: Option<u64>,
+) -> Result<AuditPage, HandlerFailure> {
     if !(1..=8).contains(&limit) {
         return Err(permanent("audit_capacity"));
     }
-    let revision = authorized_revision(connection, context, after).await?;
+    let revision = authorized_revision(connection, context, after, expected_high_water).await?;
     let water = unsigned(revision)?;
     let cursor = after.map(signed).transpose()?.unwrap_or(-1);
-    let limit = signed(limit as u64)?;
+    let limit = limit as u64;
     let rows = sqlx::query!(
         "SELECT revision, payload FROM simulation_account_audit
          WHERE account = $1 AND revision > $2 AND revision <= $3
          ORDER BY revision LIMIT $4",
-        context.account(),
+        context.account,
         cursor,
         revision,
-        limit
+        signed(limit)?
     )
     .fetch_all(&mut *connection)
     .await
     .map_err(storage)?;
     let first_revision = after.map_or(0, |n| n + 1);
+    let expected_len = (water + 1 - first_revision).min(limit);
+    if rows.len() as u64 != expected_len {
+        return Err(permanent("audit_history_missing"));
+    }
     let mut frames = Vec::with_capacity(rows.len());
     for (expected, row) in (first_revision..).zip(rows) {
         frames.push(decode_frame(context, expected, row.revision, &row.payload)?);
-    }
-    if frames.is_empty() && after != Some(water) {
-        return Err(permanent("audit_history_missing"));
     }
     Ok(AuditPage {
         frames,
@@ -78,16 +175,16 @@ pub async fn export_audit(
 
 async fn authorized_revision(
     connection: &mut PgConnection,
-    context: &AdmissionContext<'_>,
+    context: &AccountHistory<'_>,
     after: Option<u64>,
+    expected_high_water: Option<u64>,
 ) -> Result<i64, HandlerFailure> {
-    let account = context.account();
     let root = sqlx::query!(
         "SELECT a.revision, a.configuration
          FROM simulation_account a
          JOIN simulation_account_grant g USING (account)
          WHERE a.account = $1 AND g.principal = $2",
-        account,
+        context.account,
         context.principal
     )
     .fetch_optional(&mut *connection)
@@ -98,6 +195,9 @@ async fn authorized_revision(
         return Err(permanent("audit_scope"));
     }
     let water = unsigned(root.revision)?;
+    if expected_high_water.is_some_and(|expected| expected != water) {
+        return Err(permanent("audit_high_water_changed"));
+    }
     if after.is_some_and(|n| n > water) {
         return Err(permanent("audit_cursor"));
     }
@@ -105,7 +205,7 @@ async fn authorized_revision(
 }
 
 fn decode_frame(
-    context: &AdmissionContext<'_>,
+    context: &AccountHistory<'_>,
     expected: u64,
     revision: i64,
     payload: &[u8],
@@ -113,9 +213,10 @@ fn decode_frame(
     let frame = AccountAuditFrame::decode(payload).map_err(|_| invariant())?;
     if unsigned(revision)? != expected
         || frame.state().revision != expected
-        || frame.state().account != context.account()
+        || frame.state().account != context.account
         || frame.state().run != hex(&context.manifest.digest().bytes())
         || frame.state().configuration != hex(&context.configuration.bytes())
+        || frame.encode().map_err(|_| invariant())? != payload
     {
         return Err(invariant());
     }

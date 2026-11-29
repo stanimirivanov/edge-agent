@@ -17,7 +17,7 @@ pub mod settlement;
 mod tests;
 
 pub use input::FrozenInput;
-pub use manifest::{ArtifactDigest, RunManifest};
+pub use manifest::{ArtifactDigest, RetainedRunManifest, RunManifest};
 pub use run::{DeterministicId, Run};
 
 /// Payload-free rejection of a deterministic run operation.

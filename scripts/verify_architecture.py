@@ -216,7 +216,14 @@ PACKAGE_RULES = {
     "services/execution-simulator": PackageRule(
         "edgeagent-execution-simulator",
         "bin",
-        SERVICE_DEPENDENCIES,
+        SERVICE_DEPENDENCIES | frozenset({
+            "edgeagent-simulation-domain", "edgeagent-simulation-postgres",
+            "serde", "serde_json", "sqlx", "tokio",
+        }),
+        frozenset({
+            "edgeagent-event-spine-conformance", "edgeagent-inbox-postgres",
+            "edgeagent-outbox-postgres", "futures-util", "tokio",
+        }),
     ),
     "services/gateway": PackageRule(
         "edgeagent-gateway",

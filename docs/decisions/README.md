@@ -244,3 +244,4 @@ How will the assumptions and consequences be verified?
 | [ADR-0130](0130-use-offline-models-for-explanation-review.md) | Accepted | Use offline models for explanation review. |
 | [ADR-0131](0131-publish-digest-bound-source-contracts.md) | Accepted | Publish digest-bound source contracts. |
 | [ADR-0132](0132-retain-frozen-evaluation-plans-and-reports.md) | Accepted | Retain frozen evaluation plans and reports. |
+| [ADR-0133](0133-authorize-local-account-history-by-peer-uid.md) | Accepted | Authorize local account history by peer UID. |
