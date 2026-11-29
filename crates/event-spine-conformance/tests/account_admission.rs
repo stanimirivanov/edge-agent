@@ -67,6 +67,36 @@ fn rebuild_account(
 }
 
 #[tokio::test]
+#[ignore = "requires the disposable local PostgreSQL Compose fixture and Docker"]
+async fn audit_backup_recovers_on_a_fresh_instance_with_least_privilege() -> Result<(), Error> {
+    use edgeagent_audit_domain::ReplayOutcome;
+    let mut database = Database::new("execution").await?;
+    let result = AssertUnwindSafe(async {
+        for index in 0..9 {
+            database
+                .spawn(index, "apply", 1, &format!("audit-instance-{index}"))?
+                .success()
+                .await?;
+        }
+        let original = database.audit_frames().await?;
+        assert_eq!(original.len(), 10);
+        let checkpoint = rebuild_account(&original)?.checkpoint()?;
+        let restored: Vec<_> = database.restore_audit_on_fresh_instance().await?;
+        assert_eq!(restored, original);
+        let mut view = rebuild_account(&restored)?;
+        let last = restored.last().ok_or("missing restored revision")?.clone();
+        assert_eq!(view.checkpoint()?, checkpoint);
+        assert_eq!(view.lag(9)?, 0);
+        assert_eq!(view.apply(last)?, ReplayOutcome::Duplicate);
+        assert_eq!(view.checkpoint()?, checkpoint);
+        Ok::<_, Error>(())
+    })
+    .catch_unwind()
+    .await;
+    database.finish(result).await
+}
+
+#[tokio::test]
 #[ignore = "requires isolated EDGEAGENT_POSTGRES_URL"]
 async fn audit_owner_export_rebuild_checkpoint_and_reordered_backfill_reconcile()
 -> Result<(), Error> {

@@ -105,6 +105,14 @@ The proof rebuilds the projection through the owner export, compares all revisio
 and the final checkpoint, and checks that redelivering the final revision has no
 effect. The archive is held in memory and the temporary database is dropped on
 completion. The proof uses deterministic inputs and makes no inference requests.
-Its scope is same-server logical restore of one fixture schema. Cluster roles,
-ACL restoration, point-in-time recovery, and deployed restore procedures require
-their own verification.
+
+The fresh-instance proof uses the same fixture and archive format. It starts a
+separate container from the exact image used by the Compose service and restores
+the schema with `--no-owner --no-acl`. The fixture owner creates the restricted
+role on the target with schema usage, read access to the account and caller grant
+tables, and `SELECT`/`INSERT` on the audit log. The worker logs in using that role.
+The owner export rejects an ungranted caller, and PostgreSQL rejects `UPDATE`
+and `DELETE` on retained audit records. The authorized export yields the same
+revisions and checkpoint, including duplicate handling. The proof removes the
+target container and its disposable volume. Cluster role backup, point-in-time
+recovery, and deployed restore procedures require separate verification.

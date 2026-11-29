@@ -330,7 +330,7 @@ impl Database {
     pub async fn audit_frames(&mut self) -> Result<Vec<AccountAuditFrame>, Error> {
         collect_audit(&mut self.connection, &self.case).await
     }
-    pub async fn restore_audit_backup(&mut self) -> Result<Vec<AccountAuditFrame>, Error> {
+    async fn audit_backup(&self) -> Result<Vec<u8>, Error> {
         let dump = tokio::time::timeout(
             Duration::from_secs(30),
             postgres_tool("pg_dump")
@@ -348,7 +348,11 @@ impl Database {
         if !dump.status.success() {
             return Err(format!("account fixture pg_dump failed: {}", dump.status).into());
         }
+        Ok(dump.stdout)
+    }
 
+    pub async fn restore_audit_backup(&mut self) -> Result<Vec<AccountAuditFrame>, Error> {
+        let archive = self.audit_backup().await?;
         let target = format!("{}_restore", self.schema);
         ddl(
             &mut self.connection,
@@ -356,28 +360,7 @@ impl Database {
         )
         .await?;
         let result = async {
-            let mut restore = postgres_tool("pg_restore")
-                .args([
-                    "--dbname",
-                    &target,
-                    "--single-transaction",
-                    "--no-owner",
-                    "--no-acl",
-                ])
-                .stdin(Stdio::piped())
-                .spawn()?;
-            tokio::time::timeout(Duration::from_secs(30), async {
-                let mut input = restore.stdin.take().ok_or("pg_restore stdin unavailable")?;
-                let transfer = input.write_all(&dump.stdout).await;
-                drop(input);
-                let status = restore.wait().await?;
-                if !status.success() {
-                    return Err(format!("account fixture pg_restore failed: {status}").into());
-                }
-                Ok::<_, Error>(transfer?)
-            })
-            .await??;
-
+            restore_archive(postgres_tool("pg_restore"), &target, &archive).await?;
             let options: PgConnectOptions = self.url.parse()?;
             let mut restored = PgConnection::connect_with(&options.database(&target)).await?;
             ddl(&mut restored, format!("SET search_path TO {}", self.schema)).await?;
@@ -389,6 +372,116 @@ impl Database {
         let frames = result?;
         cleanup?;
         Ok(frames)
+    }
+
+    pub async fn restore_audit_on_fresh_instance(&self) -> Result<Vec<AccountAuditFrame>, Error> {
+        let archive = self.audit_backup().await?;
+        let image =
+            docker_output(postgres_compose().args(["images", "--quiet", "postgres"])).await?;
+        let image = docker_id(&image)?;
+        let name = format!("edgeagent-{}-audit-restore", self.schema);
+        let created = docker_output(Command::new("docker").args([
+            "create",
+            "--name",
+            &name,
+            "--pull=never",
+            "--publish",
+            "127.0.0.1::5432",
+            "--security-opt",
+            "no-new-privileges:true",
+            "--env",
+            "POSTGRES_USER=edgeagent",
+            "--env",
+            "POSTGRES_PASSWORD=edgeagent-local-postgres",
+            "--env",
+            "POSTGRES_DB=edgeagent",
+            image,
+        ]))
+        .await?;
+        let id = docker_id(&created)?;
+        let result = self.audit_on_restored_instance(id, &archive).await;
+        let cleanup =
+            docker_output(Command::new("docker").args(["rm", "--force", "--volumes", id])).await;
+        let frames = result?;
+        cleanup?;
+        Ok(frames)
+    }
+
+    async fn audit_on_restored_instance(
+        &self,
+        id: &str,
+        archive: &[u8],
+    ) -> Result<Vec<AccountAuditFrame>, Error> {
+        docker_output(Command::new("docker").args(["start", id])).await?;
+        let mapping = docker_output(Command::new("docker").args(["port", id, "5432/tcp"])).await?;
+        let port = mapping
+            .trim()
+            .strip_prefix("127.0.0.1:")
+            .ok_or("restore port is not loopback")?
+            .parse::<u16>()?;
+        let options: PgConnectOptions = self.url.parse()?;
+        let options = options.port(port);
+        let mut owner = tokio::time::timeout(Duration::from_secs(45), async {
+            loop {
+                if let Ok(connection) = PgConnection::connect_with(&options).await {
+                    break connection;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .map_err(|_| "fresh PostgreSQL instance did not become ready")?;
+
+        let mut restore = Command::new("docker");
+        restore.args([
+            "exec",
+            "--interactive",
+            id,
+            "pg_restore",
+            "--username=edgeagent",
+            "--no-password",
+        ]);
+        restore_archive(restore, "edgeagent", archive).await?;
+        ddl(&mut owner, format!("SET search_path TO {}", self.schema)).await?;
+        ddl(
+            &mut owner,
+            format!(
+                "CREATE ROLE {} LOGIN PASSWORD 'p08-public-fixture-only'",
+                self.role
+            ),
+        )
+        .await?;
+        ddl(
+            &mut owner,
+            format!("GRANT USAGE ON SCHEMA {} TO {}", self.schema, self.role),
+        )
+        .await?;
+        ddl(
+            &mut owner,
+            format!(
+                "GRANT SELECT ON simulation_account, simulation_account_grant TO {}",
+                self.role
+            ),
+        )
+        .await?;
+        ddl(
+            &mut owner,
+            format!(
+                "GRANT SELECT, INSERT ON simulation_account_audit TO {}",
+                self.role
+            ),
+        )
+        .await?;
+
+        let mut worker = PgConnection::connect_with(
+            &options
+                .username(&self.role)
+                .password("p08-public-fixture-only"),
+        )
+        .await?;
+        ddl(&mut worker, format!("SET search_path TO {}", self.schema)).await?;
+        check_restored_audit_permissions(&mut worker, &self.case).await?;
+        collect_audit(&mut worker, &self.case).await
     }
     pub async fn assert_audit_grants(&mut self) -> Result<(), Error> {
         let (update,delete):(bool,bool)=sqlx::query_as("SELECT has_table_privilege($1,'simulation_account_audit','UPDATE'),has_table_privilege($1,'simulation_account_audit','DELETE')").bind(&self.role).fetch_one(&mut self.connection).await?;
@@ -574,7 +667,91 @@ async fn collect_audit(
     }
 }
 
-fn postgres_tool(tool: &str) -> Command {
+async fn check_restored_audit_permissions(
+    connection: &mut PgConnection,
+    case: &str,
+) -> Result<(), Error> {
+    let scenario = Scenario::new(case)?;
+    let unauthorized =
+        edgeagent_simulation_postgres::export_audit(connection, &scenario.context(2)?, None, 2)
+            .await;
+    if !unauthorized.is_err_and(|error| error.code().as_str() == "audit_unauthorized") {
+        return Err("restored audit export must refuse the ungranted principal".into());
+    }
+    // Exercise the real SQL permissions without fabricating a retained revision.
+    connection.execute("INSERT INTO simulation_account_audit(account,revision,payload) SELECT account,revision,payload FROM simulation_account_audit WHERE false").await?;
+    for sql in [
+        "UPDATE simulation_account_audit SET payload=payload WHERE false",
+        "DELETE FROM simulation_account_audit WHERE false",
+    ] {
+        if !connection.execute(sql).await.is_err_and(|error| {
+            error
+                .as_database_error()
+                .and_then(|database| database.code())
+                .as_deref()
+                == Some("42501")
+        }) {
+            return Err(format!("restored audit writer must be denied: {sql}").into());
+        }
+    }
+    Ok(())
+}
+
+async fn restore_archive(
+    mut command: Command,
+    database: &str,
+    archive: &[u8],
+) -> Result<(), Error> {
+    let mut restore = command
+        .args([
+            "--dbname",
+            database,
+            "--single-transaction",
+            "--no-owner",
+            "--no-acl",
+        ])
+        .stdin(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let mut input = restore.stdin.take().ok_or("pg_restore stdin unavailable")?;
+        let transfer = input.write_all(archive).await;
+        drop(input);
+        let status = restore.wait().await?;
+        if !status.success() {
+            return Err(format!("account fixture pg_restore failed: {status}").into());
+        }
+        Ok(transfer?)
+    })
+    .await?
+}
+
+async fn docker_output(command: &mut Command) -> Result<String, Error> {
+    let output = tokio::time::timeout(
+        Duration::from_secs(30),
+        command
+            .stdin(Stdio::null())
+            .stderr(Stdio::inherit())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await??;
+    if !output.status.success() {
+        return Err(format!("account restore Docker command failed: {}", output.status).into());
+    }
+    Ok(String::from_utf8(output.stdout)?)
+}
+
+fn docker_id(output: &str) -> Result<&str, Error> {
+    let id = output.trim();
+    if id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        Ok(id)
+    } else {
+        Err("invalid Docker resource identity for account restore".into())
+    }
+}
+
+fn postgres_compose() -> Command {
     let mut command = Command::new("docker");
     command
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
@@ -584,14 +761,21 @@ fn postgres_tool(tool: &str) -> Command {
             "deploy/local/.env.example",
             "-f",
             "deploy/local/compose.yaml",
-            "exec",
-            "-T",
-            "postgres",
-            tool,
-            "--username=edgeagent",
-            "--no-password",
         ])
         .kill_on_drop(true);
+    command
+}
+
+fn postgres_tool(tool: &str) -> Command {
+    let mut command = postgres_compose();
+    command.args([
+        "exec",
+        "-T",
+        "postgres",
+        tool,
+        "--username=edgeagent",
+        "--no-password",
+    ]);
     command
 }
 
