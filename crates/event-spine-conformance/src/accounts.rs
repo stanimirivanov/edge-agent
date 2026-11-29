@@ -25,6 +25,7 @@ pub struct Scenario {
     session: RiskSession,
     quotes: Vec<SyntheticReservationQuote>,
     case: String,
+    evaluation_axis: Option<String>,
     tracker: ContinuityTracker,
     readiness: ReadinessPolicy,
     following: Option<ContinuityTracker>,
@@ -42,6 +43,14 @@ fn rules() -> Result<SemanticReference, Error> {
 impl Scenario {
     /// Build a named finite cash/inventory/options/risk/stale qualification fixture.
     pub fn new(case: &str) -> Result<Self, Error> {
+        let (case, evaluation_axis) = match case.split_once('@') {
+            Some((
+                name @ "execution-settlement-call-itm",
+                axis @ ("cost" | "latency" | "liquidity"),
+            )) => (name, Some(axis.to_owned())),
+            Some(_) => return Err("unknown synthetic evaluation case".into()),
+            None => (case, None),
+        };
         if !matches!(
             case,
             "cash"
@@ -173,6 +182,7 @@ impl Scenario {
             session,
             quotes,
             case: case.into(),
+            evaluation_axis,
             tracker,
             readiness,
             following,
@@ -187,6 +197,11 @@ impl Scenario {
             &self.manifest,
             checkpoint,
         )?)
+    }
+
+    /// Exact manifest shared by the synthetic evaluation cases.
+    pub const fn run_manifest(&self) -> &RunManifest {
+        &self.manifest
     }
 
     /// Bind a test principal outside the wire payload; only principal 1 is seeded.

@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 pub mod account;
 pub mod error;
+pub mod evaluation;
 mod explanation_authority;
 pub mod http;
 pub mod runtime;

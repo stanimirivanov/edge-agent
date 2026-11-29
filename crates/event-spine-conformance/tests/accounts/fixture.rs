@@ -383,6 +383,41 @@ impl Database {
             .await?)
     }
 
+    pub async fn prepare_evaluation_store(&mut self) -> Result<sqlx::PgPool, Error> {
+        let pool = self.prepare_account_projector(false).await?;
+        let schema = self.projector_schema(false);
+        ddl(&mut self.connection, format!("GRANT SELECT,INSERT ON {schema}.edgeagent_evaluation_plans,{schema}.edgeagent_evaluation_reports TO {schema}_reader")).await?;
+        Ok(pool)
+    }
+
+    pub async fn evaluation_trace(
+        &mut self,
+    ) -> Result<edgeagent_audit_projector::evaluation::OwnerTrace, Error> {
+        let mut after = None;
+        let mut records = Vec::new();
+        loop {
+            let page = self.evaluation_page(after, 8, 1).await?;
+            if page.owner_revision != 9 {
+                return Err("synthetic evaluation case has an incomplete owner history".into());
+            }
+            after = page
+                .samples
+                .last()
+                .map(|sample| sample.frame.state().revision);
+            records.extend(
+                page.samples
+                    .into_iter()
+                    .map(|sample| (sample.frame, sample.checkpoint)),
+            );
+            if after == Some(page.owner_revision) {
+                return Ok(edgeagent_audit_projector::evaluation::OwnerTrace {
+                    records,
+                    owner_revision: page.owner_revision,
+                });
+            }
+        }
+    }
+
     pub async fn projector_owner_page(
         &mut self,
         after: Option<u64>,

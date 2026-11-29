@@ -99,6 +99,7 @@ const ACCOUNT_ADMISSION: Target = Target {
     package: "edgeagent-event-spine-conformance",
     name: "account_admission",
     identities: &[
+        "frozen_evaluation_is_registered_before_execution_and_replays_exact_owner_traces",
         "account_projection_resumes_after_restart_and_ignores_duplicate_delivery",
         "account_projection_backfills_a_gap_and_matches_a_clean_rebuild",
         "owner_exports_each_audit_revision_with_its_original_run_checkpoint",
@@ -1141,7 +1142,7 @@ mod tests {
         ));
         assert!(check.command.args.contains(&"account_admission"));
         let discovery = check.discovery.ok_or("account discovery missing")?;
-        assert_eq!(discovery.expected.len(), 18);
+        assert_eq!(discovery.expected.len(), 19);
         let complete = discovery
             .expected
             .iter()
@@ -1205,9 +1206,9 @@ mod tests {
             }
         }
         let inventory = ignored_inventory();
-        // Includes the durable account projection proofs.
-        assert_eq!(inventory.len(), 187);
-        assert_eq!(inventory.iter().collect::<BTreeSet<_>>().len(), 187);
+        // Includes the frozen evaluation retention proof.
+        assert_eq!(inventory.len(), 188);
+        assert_eq!(inventory.iter().collect::<BTreeSet<_>>().len(), 188);
         let expected = inventory
             .into_iter()
             .filter(|identity| *identity != "messaging::tests::payload_decode_throughput_probe")

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO edgeagent_evaluation_plans(caller_scope,plan_digest,plan)\n             VALUES($1,$2,$3) ON CONFLICT(caller_scope,plan_digest) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Varchar",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e5a9ed81040451d71674669bcac2a3d7a994c1f1486f693ca2767a0540812d88"
+}

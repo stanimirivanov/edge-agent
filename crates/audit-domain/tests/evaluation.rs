@@ -121,6 +121,27 @@ fn frozen_case_census_rejects_omitted_duplicate_and_multifactor_experiments() ->
     let plan = EvaluationPlan::new(&manifest, at(-1)?, (at(0)?, at(12)?), &cases)?;
     let later = EvaluationPlan::new(&manifest, at(-2)?, (at(0)?, at(12)?), &cases)?;
     assert_ne!(plan.digest(), later.digest());
+    let shared_configuration = [
+        SensitivityAxis::Baseline,
+        SensitivityAxis::Cost,
+        SensitivityAxis::Latency,
+        SensitivityAxis::Liquidity,
+    ]
+    .into_iter()
+    .zip(fixture.profiles()?)
+    .enumerate()
+    .map(|(i, (axis, profile))| {
+        EvaluationCase::new(
+            axis,
+            profile,
+            digest(b"same-admission"),
+            digest(&[i as u8]),
+            None,
+            2,
+        )
+    })
+    .collect::<Vec<_>>();
+    EvaluationPlan::new(&manifest, at(-1)?, (at(0)?, at(12)?), &shared_configuration)?;
     let mut changed = cases;
     changed[3] = EvaluationCase::new(
         SensitivityAxis::Liquidity,

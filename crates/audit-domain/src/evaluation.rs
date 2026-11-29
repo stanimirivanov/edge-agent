@@ -157,11 +157,9 @@ impl<'a> EvaluationPlan<'a> {
                 || q.identity().0 != p.identity().0
                 || case.settlement_policy != baseline.settlement_policy
                 || !(1..=8192).contains(&case.revisions)
-                || cases[..index].iter().any(|old| {
-                    old.profile == q
-                        || old.configuration == case.configuration
-                        || old.execution == case.execution
-                })
+                || cases[..index]
+                    .iter()
+                    .any(|old| old.profile == q || old.execution == case.execution)
             {
                 return Err(EvaluationError::Plan);
             }

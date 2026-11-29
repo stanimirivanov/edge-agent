@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT report, report_digest FROM edgeagent_evaluation_reports WHERE caller_scope=$1 AND plan_digest=$2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "report",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "edgeagent_evaluation_reports",
+            "name": "report"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "report_digest",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "edgeagent_evaluation_reports",
+            "name": "report_digest"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "9bd929e044a5c4afaf7c7888f7d6ca6a82c9c1fc8357422762bbc36739e7addc"
+}

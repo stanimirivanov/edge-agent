@@ -9,6 +9,7 @@
 - No model/provider/broker calls or empirical performance claims.
 
 Read [ADR-0042](../decisions/0042-freeze-complete-synthetic-sensitivity-evaluations.md),
+[ADR-0132](../decisions/0132-retain-frozen-evaluation-plans-and-reports.md),
 [deterministic runs](deterministic-runs.md), [execution](evidence-execution.md),
 [settlement](option-settlement.md) and [owner audit](account-audit.md).
 
@@ -18,13 +19,14 @@ Read [ADR-0042](../decisions/0042-freeze-complete-synthetic-sensitivity-evaluati
 selection cutoff, inclusive holdout and 4..=16 `EvaluationCase`s. Baseline comes
 first; all cost, latency and liquidity axes must occur. One-factor cases change
 only their fee pair, virtual delay pair or participation ceiling respectively.
-Profile semantic revision stays fixed. Configuration and execution identities
-must differ between cases; no duplicate profile or post-hoc subset is accepted.
+Profile semantic revision stays fixed. The admission configuration may be
+shared. Execution identities and profiles must differ between cases, and the
+complete declared census is required.
 All zeros are explicit, never recommended defaults.
 
-Cases are isolated hypothetical forks of the same logical funded account. Do
-not reprovision one operational account root with different immutable
-configurations; a future runner must isolate each case's owner state/storage.
+Cases are isolated hypothetical forks of the same logical funded account.
+Keep each case in separate owner storage. The synthetic conformance runner uses
+four private PostgreSQL schemas with the same initial account state.
 
 Reconstruct checked manifest descriptors and verify retained artifact bytes.
 Manifest configuration must pin population/universe (including delistings),
@@ -72,9 +74,17 @@ or recomputation of production journals from arbitrary exported snapshots.
 
 ## Report meaning and limits
 
-Retain plan bytes, canonical `EvaluationReport::encode()` JSON and content
-digests as immutable artifacts. Encoding versions are independent of existing
-wire schemas. No new endpoint, database migration or runtime activation occurs.
+Apply projector migration 0004 and grant the evaluation runtime role `SELECT`
+and `INSERT` on the plan and report tables. `EvaluationStore::run` commits the
+exact scoped plan bytes, digest and registration time before calling the finite
+case runner. The typed evaluator validates the complete owner census before the
+store retains the canonical JSON, its digest, and the trace identities in the
+report. Keep the original traces in owner storage.
+
+A completed registration returns its retained report on retry. An incomplete
+registration requires reconciliation of the original owner traces through
+`retain`. It cannot dispatch again. The records survive read-model rebuilds
+and are part of backup and rollback planning. No external endpoint is added.
 
 Each result includes profile and full trace hashes, transition count (excluding
 genesis), order identities, filled shares and contracts separately, cumulative
@@ -105,3 +115,8 @@ and checkpoint-resumed reports, frozen census/identity, chronology/checkpoint
 failures, partial/foreign/conflicting/open histories and payload-safe diagnostics.
 The harness rejects removed, renamed, duplicated or unregistered proofs. Fixtures
 are invented; no PostgreSQL, Docker, NATS, public cloud or paid services required.
+
+`cargo xtask verify --check account-admission-processes` also runs the durable
+retention proof with disposable PostgreSQL and synthetic case workers. It checks
+registration before case execution, exact owner-export replay, and refusal to
+publish or redispatch an incomplete registration.
