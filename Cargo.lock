@@ -701,6 +701,7 @@ dependencies = [
  "async-nats",
  "axum",
  "edgeagent-audit-domain",
+ "edgeagent-audit-projector",
  "edgeagent-contracts",
  "edgeagent-inbox-handler",
  "edgeagent-inbox-postgres",

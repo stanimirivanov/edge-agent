@@ -155,7 +155,7 @@ pub(super) const PACKAGE_POLICIES: &[PackagePolicy] = &[
             "edgeagent-outbox-relay",
             "edgeagent-telemetry",
         ],
-        development: NONE,
+        development: &["edgeagent-audit-projector"],
         build: NONE,
     },
     PackagePolicy {

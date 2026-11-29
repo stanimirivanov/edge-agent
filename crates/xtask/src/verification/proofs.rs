@@ -99,6 +99,8 @@ const ACCOUNT_ADMISSION: Target = Target {
     package: "edgeagent-event-spine-conformance",
     name: "account_admission",
     identities: &[
+        "account_projection_resumes_after_restart_and_ignores_duplicate_delivery",
+        "account_projection_backfills_a_gap_and_matches_a_clean_rebuild",
         "owner_exports_each_audit_revision_with_its_original_run_checkpoint",
         "evaluation_export_refuses_a_short_page_at_the_owner_high_water",
         "audit_backup_recovers_on_a_fresh_instance_with_least_privilege",
@@ -582,7 +584,7 @@ pub(super) fn checks() -> Vec<Check> {
             "account-admission-processes",
             &ACCOUNT_ADMISSION,
             ACCOUNT_ADMISSION_DEPENDENCIES,
-            "Independent restricted workers prove synthetic admission, execution, accounting, and process recovery. Account audit proofs cover same-commit evaluation traces, logical restore, and reprovisioned grants.",
+            "Independent restricted workers prove synthetic admission, execution, accounting, and process recovery. Account audit proofs cover same-commit traces, logical restore, and restart/backfill/rebuild in a private projector schema.",
         ),
         suite(
             "event-spine-processes",
@@ -1139,7 +1141,7 @@ mod tests {
         ));
         assert!(check.command.args.contains(&"account_admission"));
         let discovery = check.discovery.ok_or("account discovery missing")?;
-        assert_eq!(discovery.expected.len(), 16);
+        assert_eq!(discovery.expected.len(), 18);
         let complete = discovery
             .expected
             .iter()
@@ -1203,9 +1205,9 @@ mod tests {
             }
         }
         let inventory = ignored_inventory();
-        // Includes the same-commit evaluation trace proofs.
-        assert_eq!(inventory.len(), 185);
-        assert_eq!(inventory.iter().collect::<BTreeSet<_>>().len(), 185);
+        // Includes the durable account projection proofs.
+        assert_eq!(inventory.len(), 187);
+        assert_eq!(inventory.iter().collect::<BTreeSet<_>>().len(), 187);
         let expected = inventory
             .into_iter()
             .filter(|identity| *identity != "messaging::tests::payload_decode_throughput_probe")

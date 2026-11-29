@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO edgeagent_account_views(caller_scope,account,revision,checkpoint)\n             VALUES($1,$2,0,$3) ON CONFLICT(caller_scope,account) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Varchar",
+        "Bpchar",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bb65921f659153e1a19d3b9dd1fd5fbcb5b216b1ff689fe1913068209fc5808d"
+}

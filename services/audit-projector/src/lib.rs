@@ -1,5 +1,6 @@
 //! Projector-owned Research persistence and local internal queries; no owner-table access.
 #![forbid(unsafe_code)]
+pub mod account;
 pub mod error;
 mod explanation_authority;
 pub mod http;

@@ -192,6 +192,16 @@ const ROUTES: &[Route] = &[
         ],
     },
     Route {
+        matcher: Matcher::Exact("services/audit-projector/src/account.rs"),
+        guides: &["docs/development/account-audit.md"],
+        checks: &["account-admission-processes"],
+    },
+    Route {
+        matcher: Matcher::Exact("services/audit-projector/migrations/0003_account_projection.sql"),
+        guides: &["docs/development/account-audit.md"],
+        checks: &["account-admission-processes"],
+    },
+    Route {
         matcher: Matcher::Exact("crates/audit-domain/src/research.rs"),
         guides: &["docs/development/research-projection.md"],
         checks: &["research-projection-contracts"],

@@ -33,9 +33,9 @@ mark. Projection code never invokes admission or risk decisions.
 `export_audit` is an ExecutionSimulator-owned adapter API bound to a verified
 principal and original context. A service composition must authenticate and
 authorize before calling it. It is not an endpoint or an invitation to grant
-AuditProjector access to private tables. Public transport, scoped export identity,
-durable projector deployment and browser APIs remain unactivated. The read model
-consumes only checked exported records, not the owner adapter or schema.
+AuditProjector access to private tables. The read model consumes checked owner
+records through an internal composition boundary. Public transport, deployed
+projector wiring, and browser APIs remain unactivated.
 
 ## Replay and recovery
 
@@ -55,14 +55,27 @@ that mark is missing history, not completion. Genesis plus all revisions rebuild
 the same view as checkpoint/resume. Snapshots replace read-model state; they do
 not reapply financial effects to the simulator.
 
-Persist checkpoint bytes and consumer progress together in projector-owned
-storage. `checkpoint` retains state and all duplicate fingerprints; `restore`
+`AccountStore` persists checkpoint bytes and the applied revision together in
+projector-owned storage. `checkpoint` retains state and all duplicate fingerprints. `restore`
 checks version, size, integrity, receipt census, latest digest and balances.
 Restore requires the authenticated original genesis and rejects a changed account,
 run, configuration, plan, policy or funding baseline before exposing a view.
 Authenticate and fence checkpoint storage separately. The checksum cannot detect an
 authorized rollback or maliciously rewritten checkpoint. Replay never confers
 financial authority and cannot reset sticky breaches or refresh valuations.
+
+Apply projector migration 0003 to the private projector schema before using
+the account store. Grant the projector role `SELECT`, `INSERT`, and `UPDATE`
+on `edgeagent_account_views`. Bind the reader to a verified owner, original
+account/run context and the configured caller scope before invoking the store.
+The projector uses only the owner export and its own database grants.
+
+After a gap, catch up through bounded owner pages up to the first observed
+high-water, then retry the delivery. Each page commits its view and progress
+together. Owner reads happen between database transactions. Restart uses a new
+store against the same checkpoint and original owner genesis. To rebuild, prepare
+empty projector storage and replay the same scoped owner export. Keep the old
+projection available until the replacement has reached the required revision.
 
 ## Bounds and compatibility
 
