@@ -99,6 +99,7 @@ const ACCOUNT_ADMISSION: Target = Target {
     package: "edgeagent-event-spine-conformance",
     name: "account_admission",
     identities: &[
+        "audit_owner_backup_restores_the_projection_without_duplicate_effects",
         "audit_owner_export_rebuild_checkpoint_and_reordered_backfill_reconcile",
         "audit_history_rolls_back_with_worker_death_and_lost_result_replays_once",
         "competing_processes_cannot_overspend_cash_inventory_or_option_contracts",
@@ -113,6 +114,10 @@ const ACCOUNT_ADMISSION: Target = Target {
         "settlement_competitors_authorization_conflicts_and_tampering_cannot_repay_a_position",
     ],
 };
+const ACCOUNT_ADMISSION_DEPENDENCIES: &[Requirement] = &[
+    Requirement::Environment("EDGEAGENT_POSTGRES_URL"),
+    Requirement::Executable("docker"),
+];
 const EVENT_SPINE: &[Requirement] = &[
     Requirement::Environment("EDGEAGENT_NATS_URL"),
     Requirement::Environment("EDGEAGENT_POSTGRES_URL"),
@@ -573,8 +578,8 @@ pub(super) fn checks() -> Vec<Check> {
         suite(
             "account-admission-processes",
             &ACCOUNT_ADMISSION,
-            POSTGRES,
-            "Independent restricted workers prove synthetic cash/inventory/options admission and execution, shared liquidity, balanced accounting, retained virtual latency, sticky risk, rollback, process death and duplicate recovery; not provider/market-fidelity, HA or live qualification.",
+            ACCOUNT_ADMISSION_DEPENDENCIES,
+            "Independent restricted workers prove synthetic admission, execution, accounting, and process recovery. The local PostgreSQL Compose service supplies native tools for a logical account-audit backup and restore into a fresh database.",
         ),
         suite(
             "event-spine-processes",
@@ -1115,8 +1120,8 @@ mod tests {
     use std::{collections::BTreeSet, error::Error};
 
     #[test]
-    fn account_admission_gate_requires_postgres_and_each_named_process_proof() -> Result<(), String>
-    {
+    fn account_admission_gate_requires_postgres_compose_and_each_named_process_proof()
+    -> Result<(), String> {
         let check = checks()
             .into_iter()
             .find(|check| check.id == "account-admission-processes")
@@ -1124,11 +1129,14 @@ mod tests {
         assert_eq!(check.profiles, ["local-platform"]);
         assert!(matches!(
             check.prerequisites,
-            [Requirement::Environment("EDGEAGENT_POSTGRES_URL")]
+            [
+                Requirement::Environment("EDGEAGENT_POSTGRES_URL"),
+                Requirement::Executable("docker")
+            ]
         ));
         assert!(check.command.args.contains(&"account_admission"));
         let discovery = check.discovery.ok_or("account discovery missing")?;
-        assert_eq!(discovery.expected.len(), 12);
+        assert_eq!(discovery.expected.len(), 13);
         let complete = discovery
             .expected
             .iter()
@@ -1192,9 +1200,9 @@ mod tests {
             }
         }
         let inventory = ignored_inventory();
-        // Includes owner research evidence process/correlation and Gateway admission proofs.
-        assert_eq!(inventory.len(), 181);
-        assert_eq!(inventory.iter().collect::<BTreeSet<_>>().len(), 181);
+        // Includes the account audit backup and restore proof.
+        assert_eq!(inventory.len(), 182);
+        assert_eq!(inventory.iter().collect::<BTreeSet<_>>().len(), 182);
         let expected = inventory
             .into_iter()
             .filter(|identity| *identity != "messaging::tests::payload_decode_throughput_probe")

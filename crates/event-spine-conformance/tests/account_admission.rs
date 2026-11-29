@@ -7,6 +7,66 @@ use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
 
 #[tokio::test]
+#[ignore = "requires the disposable local PostgreSQL Compose fixture"]
+async fn audit_owner_backup_restores_the_projection_without_duplicate_effects() -> Result<(), Error>
+{
+    use edgeagent_audit_domain::ReplayOutcome;
+    let mut database = Database::new("execution").await?;
+    let result = AssertUnwindSafe(async {
+        for index in 0..9 {
+            database
+                .spawn(index, "apply", 1, &format!("audit-backup-{index}"))?
+                .success()
+                .await?;
+        }
+        let original = database.audit_frames().await?;
+        assert_eq!(original.len(), 10);
+        let before = rebuild_account(&original)?;
+        let state = before.state();
+        assert_eq!(state.revision, 9);
+        assert_eq!(state.cash_cents, 23_999);
+        assert!(
+            state
+                .positions
+                .iter()
+                .any(|position| position.quantity == 1 && position.cost_cents == Some(6_000))
+        );
+        assert!(state.orders.iter().any(|order| {
+            order.status == "cancelled"
+                && order.filled == 1
+                && order.filled < order.quantity
+                && order.reserved_cash_cents == 0
+                && order.reserved_units == 0
+        }));
+
+        let restored = database.restore_audit_backup().await?;
+        assert_eq!(restored, original);
+        let mut after = rebuild_account(&restored)?;
+        let checkpoint = before.checkpoint()?;
+        assert_eq!(after.checkpoint()?, checkpoint);
+        assert_eq!(after.lag(9)?, 0);
+        let last = restored.last().ok_or("missing restored revision")?.clone();
+        assert_eq!(after.apply(last)?, ReplayOutcome::Duplicate);
+        assert_eq!(after.checkpoint()?, checkpoint);
+        Ok::<_, Error>(())
+    })
+    .catch_unwind()
+    .await;
+    database.finish(result).await
+}
+
+fn rebuild_account(
+    frames: &[edgeagent_contracts::audit::AccountAuditFrame],
+) -> Result<edgeagent_audit_domain::AccountProjection, Error> {
+    let (genesis, rest) = frames.split_first().ok_or("missing genesis")?;
+    let mut projection = edgeagent_audit_domain::AccountProjection::new(genesis.clone(), 10)?;
+    for frame in rest {
+        projection.apply(frame.clone())?;
+    }
+    Ok(projection)
+}
+
+#[tokio::test]
 #[ignore = "requires isolated EDGEAGENT_POSTGRES_URL"]
 async fn audit_owner_export_rebuild_checkpoint_and_reordered_backfill_reconcile()
 -> Result<(), Error> {

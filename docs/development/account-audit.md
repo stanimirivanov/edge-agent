@@ -93,8 +93,18 @@ must not resume a logged run because it would omit later revisions.
 
 `cargo xtask verify` includes protected `account-audit-contracts` discovery and
 six named default replay/contract proofs. `cargo xtask verify --check
-account-admission-processes` adds real restricted-worker rebuild, rollback,
-crash/lost-result and risk-view reconciliation. `cargo xtask verify --check
-sqlx-metadata` verifies checked queries against migration 0004. These do not
-claim public deployment, NATS audit-feed publication, high availability, database
-power-loss recovery, provider fidelity or completion of all M08 work.
+account-admission-processes` uses the disposable PostgreSQL Compose service and
+adds real restricted-worker rebuild, rollback, crash/lost-result and risk-view
+reconciliation. `cargo xtask verify --check sqlx-metadata` verifies checked
+queries against migration 0004.
+
+The account backup proof drives a synthetic dry-run account through a partial fill
+and cancellation. The Compose service's native `pg_dump` backs up the fixture
+schema, and `pg_restore` loads it into a fresh database on that same service.
+The proof rebuilds the projection through the owner export, compares all revisions
+and the final checkpoint, and checks that redelivering the final revision has no
+effect. The archive is held in memory and the temporary database is dropped on
+completion. The proof uses deterministic inputs and makes no inference requests.
+Its scope is same-server logical restore of one fixture schema. Cluster roles,
+ACL restoration, point-in-time recovery, and deployed restore procedures require
+their own verification.
