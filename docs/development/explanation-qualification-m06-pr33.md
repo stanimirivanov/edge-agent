@@ -595,3 +595,21 @@ The private plan SHA-256 is
 The admission report SHA-256 is
 `49fac9c7991edd1b76764e9e98b6968f0d110e02c24255c762acc6d3996cd135`.
 The held-out review remains blocked.
+
+### Qualification deferred pending an offline host
+
+The next retry passed the five-minute idle gate after 19 minutes and 36
+seconds. The longest tokenized input matched the previous run at 8,136
+tokens. Phi-4 still had 16.11 MiB in swap at prefill admission, so the
+runner refused the probe before prefill. The 1,800-second deadline remains
+untested. The private numeric preflight report SHA-256 is
+`0b357e8c7066e9c310ab6922b234934d63a083f4ea2f02aac933d2aba9b3bbaa`.
+
+Keep #508 open until a higher-memory offline host is available. At resume,
+verify the pinned package and blinded plan digests, record host provenance,
+and run the required preflights with the existing resource gates. Calibrate
+both local judges before opening any held-out judging slots. Use the held-out
+result to decide whether to rerun the frozen census under
+[ADR-0130](../decisions/0130-use-offline-models-for-explanation-review.md).
+The frozen baseline, census, and rubric remain in force. Deterministic
+explanations can support independent development during the deferral.
