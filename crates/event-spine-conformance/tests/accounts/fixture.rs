@@ -23,6 +23,7 @@ pub struct Database {
     url: String,
     case: String,
     next: u64,
+    projector_schemas: Vec<String>,
 }
 pub struct Worker {
     pub application: String,
@@ -55,6 +56,7 @@ impl Database {
             url,
             case: case.into(),
             next: 0,
+            projector_schemas: Vec::new(),
         };
         let setup = database.initialize().await;
         if let Err(error) = setup {
@@ -329,6 +331,75 @@ impl Database {
     }
     pub async fn audit_frames(&mut self) -> Result<Vec<AccountAuditFrame>, Error> {
         collect_audit(&mut self.connection, &self.case).await
+    }
+    fn projector_schema(&self, rebuild: bool) -> String {
+        format!("{}_projector_{}", self.schema, u8::from(rebuild))
+    }
+
+    pub async fn prepare_account_projector(
+        &mut self,
+        rebuild: bool,
+    ) -> Result<sqlx::PgPool, Error> {
+        let schema = self.projector_schema(rebuild);
+        let role = format!("{schema}_reader");
+        ddl(&mut self.connection, format!("CREATE SCHEMA {schema}")).await?;
+        self.projector_schemas.push(schema.clone());
+        let options: PgConnectOptions = self.url.parse()?;
+        let mut owner =
+            PgConnection::connect_with(&options.options([("search_path", schema.as_str())]))
+                .await?;
+        for migration in edgeagent_audit_projector::store::MIGRATIONS {
+            sqlx::raw_sql(migration).execute(&mut owner).await?;
+        }
+        ddl(
+            &mut owner,
+            format!("CREATE ROLE {role} LOGIN PASSWORD 'p08-public-fixture-only'"),
+        )
+        .await?;
+        ddl(
+            &mut owner,
+            format!("GRANT USAGE ON SCHEMA {schema} TO {role}"),
+        )
+        .await?;
+        ddl(
+            &mut owner,
+            format!("GRANT SELECT, INSERT, UPDATE ON edgeagent_account_views TO {role}"),
+        )
+        .await?;
+        self.account_projector_pool(rebuild).await
+    }
+
+    pub async fn account_projector_pool(&self, rebuild: bool) -> Result<sqlx::PgPool, Error> {
+        let schema = self.projector_schema(rebuild);
+        let options: PgConnectOptions = self.url.parse()?;
+        Ok(sqlx::postgres::PgPoolOptions::new()
+            .max_connections(2)
+            .connect_with(
+                options
+                    .username(&format!("{schema}_reader"))
+                    .password("p08-public-fixture-only")
+                    .options([("search_path", schema.as_str())]),
+            )
+            .await?)
+    }
+
+    pub async fn projector_owner_page(
+        &mut self,
+        after: Option<u64>,
+        limit: usize,
+    ) -> Result<
+        edgeagent_audit_projector::account::OwnerPage,
+        edgeagent_audit_projector::error::Error,
+    > {
+        let page = self.audit_page(after, limit, 1).await.map_err(|_| {
+            edgeagent_audit_projector::error::Error::new(
+                edgeagent_audit_projector::error::Kind::Storage,
+            )
+        })?;
+        Ok(edgeagent_audit_projector::account::OwnerPage {
+            frames: page.frames,
+            owner_revision: page.owner_revision,
+        })
     }
     pub async fn evaluation_page(
         &mut self,
@@ -680,6 +751,18 @@ impl Database {
     }
     async fn cleanup(&mut self) -> Result<(), Error> {
         self.connection.execute("SET search_path TO public").await?;
+        for schema in &self.projector_schemas {
+            ddl(
+                &mut self.connection,
+                format!("DROP SCHEMA {schema} CASCADE"),
+            )
+            .await?;
+            ddl(
+                &mut self.connection,
+                format!("DROP ROLE IF EXISTS {schema}_reader"),
+            )
+            .await?;
+        }
         ddl(
             &mut self.connection,
             format!("DROP SCHEMA IF EXISTS {} CASCADE", self.schema),

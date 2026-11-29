@@ -88,6 +88,8 @@ dependencies between workspace packages:
 
 Development-only compositions support adapter and recovery conformance:
 
+- `edgeagent-event-spine-conformance` uses `edgeagent-audit-projector` in tests
+  to verify persistence and backfill against the scoped account owner export;
 - `edgeagent-market-data` may use `edgeagent-event-spine-conformance` only in
   development, to reuse owned broker/process fault fixtures; production imports
   of conformance tooling remain forbidden;

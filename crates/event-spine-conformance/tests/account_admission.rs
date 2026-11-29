@@ -8,6 +8,123 @@ use std::panic::AssertUnwindSafe;
 
 #[tokio::test]
 #[ignore = "requires isolated EDGEAGENT_POSTGRES_URL"]
+async fn account_projection_resumes_after_restart_and_ignores_duplicate_delivery()
+-> Result<(), Error> {
+    use edgeagent_audit_projector::account::AccountStore;
+    let mut database = Database::new("cash").await?;
+    let result = AssertUnwindSafe(async {
+        database
+            .spawn(0, "apply", 1, "projection-first")?
+            .success()
+            .await?;
+        let frames = database.audit_frames().await?;
+        let pool = database.prepare_account_projector(false).await?;
+        let store = AccountStore::new(pool.clone(), "offline".into(), 10)?;
+        let committed = store.apply(&frames[0], frames[1].clone()).await?;
+        assert_eq!(committed.state().revision, 1);
+        assert_eq!(committed.state().orders.len(), 1);
+        let checkpoint = committed.checkpoint()?;
+        drop(store);
+        pool.close().await;
+
+        let restarted = AccountStore::new(
+            database.account_projector_pool(false).await?,
+            "offline".into(),
+            10,
+        )?;
+        let recovered = restarted
+            .read(&frames[0])
+            .await?
+            .ok_or("projection missing after restart")?;
+        assert_eq!(recovered.checkpoint()?, checkpoint);
+        assert_eq!(
+            restarted
+                .apply(&frames[0], frames[1].clone())
+                .await?
+                .checkpoint()?,
+            checkpoint
+        );
+        Ok(())
+    })
+    .catch_unwind()
+    .await;
+    database.finish(result).await
+}
+
+#[tokio::test]
+#[ignore = "requires isolated EDGEAGENT_POSTGRES_URL"]
+async fn account_projection_backfills_a_gap_and_matches_a_clean_rebuild() -> Result<(), Error> {
+    use edgeagent_audit_projector::{account::AccountStore, error::Kind};
+    let mut database = Database::new("execution").await?;
+    let result = AssertUnwindSafe(async {
+        for index in 0..9 {
+            database
+                .spawn(index, "apply", 1, &format!("projector-source-{index}"))?
+                .success()
+                .await?;
+        }
+        let frames = database.audit_frames().await?;
+        let genesis = frames.first().ok_or("owner genesis")?;
+        let late = frames.last().ok_or("owner tail")?;
+        let store = AccountStore::new(
+            database.prepare_account_projector(false).await?,
+            "offline".into(),
+            10,
+        )?;
+        let first = store
+            .apply(genesis, frames[1].clone())
+            .await?
+            .checkpoint()?;
+        let Err(gap) = store.apply(genesis, late.clone()).await else {
+            return Err("projector accepted a delivery with a gap".into());
+        };
+        assert_eq!(gap.kind(), Kind::Gap);
+        assert_eq!(
+            store
+                .read(genesis)
+                .await?
+                .ok_or("previous view")?
+                .checkpoint()?,
+            first
+        );
+
+        let caught_up = store
+            .catch_up(async |after, limit| database.projector_owner_page(after, limit).await)
+            .await?;
+        let checkpoint = caught_up.checkpoint()?;
+        assert_eq!(caught_up.state(), late.state());
+        assert_eq!(caught_up.state().cash_cents, 23_999);
+        assert!(
+            caught_up
+                .state()
+                .orders
+                .iter()
+                .any(|order| order.status == "cancelled" && order.filled == 1)
+        );
+        assert_eq!(
+            store.apply(genesis, late.clone()).await?.checkpoint()?,
+            checkpoint
+        );
+
+        let empty = AccountStore::new(
+            database.prepare_account_projector(true).await?,
+            "offline".into(),
+            10,
+        )?;
+        assert!(empty.read(genesis).await?.is_none());
+        let rebuilt = empty
+            .catch_up(async |after, limit| database.projector_owner_page(after, limit).await)
+            .await?;
+        assert_eq!(rebuilt.checkpoint()?, checkpoint);
+        Ok(())
+    })
+    .catch_unwind()
+    .await;
+    database.finish(result).await
+}
+
+#[tokio::test]
+#[ignore = "requires isolated EDGEAGENT_POSTGRES_URL"]
 async fn owner_exports_each_audit_revision_with_its_original_run_checkpoint() -> Result<(), Error> {
     let mut database = Database::new("execution-settlement-call-itm").await?;
     let result = AssertUnwindSafe(async {

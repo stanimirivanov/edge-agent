@@ -12,9 +12,10 @@ use edgeagent_contracts::{
 use edgeagent_inbox_postgres::{DeliveryDisposition, InboxErrorKind, PostgresInbox};
 use edgeagent_research_application::publication::{self, CommittedOutcome};
 /// Apply explicitly with all inbox migrations in a private projector schema.
-pub const MIGRATIONS: [&str; 2] = [
+pub const MIGRATIONS: [&str; 3] = [
     include_str!("../migrations/0001_research_projection.sql"),
     include_str!("../migrations/0002_explanation_checkpoint.sql"),
+    include_str!("../migrations/0003_account_projection.sql"),
 ];
 /// Internal query snapshot. Revision is local view revision, not a stream watermark.
 #[derive(serde::Serialize)]

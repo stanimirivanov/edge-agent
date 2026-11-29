@@ -32,6 +32,7 @@ tokio = { workspace = true, features = ["io-std", "io-util", "process", "net", "
 
 [dev-dependencies]
 axum.workspace = true
+edgeagent-audit-projector = { path = "../../services/audit-projector" }
 futures-util.workspace = true
 opentelemetry-proto.workspace = true
 prost.workspace = true

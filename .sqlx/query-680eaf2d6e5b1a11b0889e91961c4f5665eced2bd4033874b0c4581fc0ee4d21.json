@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE edgeagent_account_views SET revision=$3,checkpoint=$4 WHERE caller_scope=$1 AND account=$2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bpchar",
+        "Int8",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "680eaf2d6e5b1a11b0889e91961c4f5665eced2bd4033874b0c4581fc0ee4d21"
+}

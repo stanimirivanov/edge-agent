@@ -142,7 +142,7 @@ PACKAGE_RULES = {
             "serde", "serde_json", "sqlx", "tokio", "tracing",
             "edgeagent-market-data-domain", "edgeagent-simulation-domain", "edgeagent-simulation-postgres", "edgeagent-audit-domain",
         }),
-        frozenset({"futures-util", "axum", "opentelemetry-proto", "prost"}),
+        frozenset({"futures-util", "axum", "opentelemetry-proto", "prost", "edgeagent-audit-projector"}),
     ),
     "crates/inbox-handler": PackageRule(
         INBOX_HANDLER,
