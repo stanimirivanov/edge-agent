@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT a.revision, a.input_revision, a.cash_cents, a.risk_checkpoint,\n                  e.binding AS \"execution?\", s.binding AS \"settlement?\"\n           FROM simulation_account a\n           LEFT JOIN simulation_execution_config e USING (account)\n           LEFT JOIN simulation_settlement_config s USING (account)\n           WHERE a.account = $1",
+  "query": "SELECT a.revision, a.input_revision, a.cash_cents, a.risk_checkpoint, a.run_checkpoint,\n                  e.binding AS \"execution?\", s.binding AS \"settlement?\"\n           FROM simulation_account a\n           LEFT JOIN simulation_execution_config e USING (account)\n           LEFT JOIN simulation_settlement_config s USING (account)\n           WHERE a.account = $1",
   "describe": {
     "columns": [
       {
@@ -49,6 +49,17 @@
       },
       {
         "ordinal": 4,
+        "name": "run_checkpoint",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "simulation_account",
+            "name": "run_checkpoint"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "execution?",
         "type_info": "Bytea",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "settlement?",
         "type_info": "Bytea",
         "origin": {
@@ -80,9 +91,10 @@
       false,
       false,
       false,
+      false,
       true,
       true
     ]
   },
-  "hash": "1d004750969f666df0f3c8bed52361cc5a1953d6e312e9b44b36a35d409ec408"
+  "hash": "c075fa9f9dc0f4157cffe93700ed768e41fb5574ddf90d03e4984a1929447bae"
 }

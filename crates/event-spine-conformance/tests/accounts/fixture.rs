@@ -330,6 +330,64 @@ impl Database {
     pub async fn audit_frames(&mut self) -> Result<Vec<AccountAuditFrame>, Error> {
         collect_audit(&mut self.connection, &self.case).await
     }
+    pub async fn evaluation_page(
+        &mut self,
+        after: Option<u64>,
+        limit: usize,
+        principal: u128,
+    ) -> Result<edgeagent_simulation_postgres::EvaluationPage, Error> {
+        let scenario = Scenario::new(&self.case)?;
+        let context = scenario.context(principal)?;
+        Ok(edgeagent_simulation_postgres::export_evaluation_trace(
+            &mut self.connection,
+            &context,
+            after,
+            limit,
+        )
+        .await?)
+    }
+    pub fn evaluation_checkpoint_time(&self, checkpoint: &[u8]) -> Result<i64, Error> {
+        Ok(Scenario::new(&self.case)?
+            .restore_run(checkpoint)?
+            .now()
+            .unix_parts()
+            .0)
+    }
+    pub async fn evaluation_refusal(
+        &mut self,
+        after: Option<u64>,
+        limit: usize,
+        principal: u128,
+        expected: &str,
+    ) -> Result<(), Error> {
+        let Err(error) = self.evaluation_page(after, limit, principal).await else {
+            return Err("evaluation export returned a page instead of refusing".into());
+        };
+        let failure = error.downcast::<edgeagent_messaging::HandlerFailure>()?;
+        assert_eq!(failure.code().as_str(), expected);
+        Ok(())
+    }
+
+    pub async fn remove_audit_revision(&mut self, revision: i64) -> Result<(), Error> {
+        sqlx::query("DELETE FROM simulation_account_audit WHERE revision=$1")
+            .bind(revision)
+            .execute(&mut self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn substitute_evaluation_checkpoint(
+        &mut self,
+        revision: i64,
+        earlier: i64,
+    ) -> Result<(), Error> {
+        sqlx::query("UPDATE simulation_account_audit target SET evaluation_checkpoint=source.evaluation_checkpoint FROM simulation_account_audit source WHERE target.revision=$1 AND source.revision=$2")
+            .bind(revision)
+            .bind(earlier)
+            .execute(&mut self.connection)
+            .await?;
+        Ok(())
+    }
     async fn audit_backup(&self) -> Result<Vec<u8>, Error> {
         let dump = tokio::time::timeout(
             Duration::from_secs(30),

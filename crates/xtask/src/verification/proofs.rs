@@ -99,6 +99,8 @@ const ACCOUNT_ADMISSION: Target = Target {
     package: "edgeagent-event-spine-conformance",
     name: "account_admission",
     identities: &[
+        "owner_exports_each_audit_revision_with_its_original_run_checkpoint",
+        "evaluation_export_refuses_a_short_page_at_the_owner_high_water",
         "audit_backup_recovers_on_a_fresh_instance_with_least_privilege",
         "audit_owner_backup_restores_the_projection_without_duplicate_effects",
         "audit_owner_export_rebuild_checkpoint_and_reordered_backfill_reconcile",
@@ -580,7 +582,7 @@ pub(super) fn checks() -> Vec<Check> {
             "account-admission-processes",
             &ACCOUNT_ADMISSION,
             ACCOUNT_ADMISSION_DEPENDENCIES,
-            "Independent restricted workers prove synthetic admission, execution, accounting, and process recovery. Logical account-audit restore checks cover a fresh database and a separate PostgreSQL instance with explicitly reprovisioned grants.",
+            "Independent restricted workers prove synthetic admission, execution, accounting, and process recovery. Account audit proofs cover same-commit evaluation traces, logical restore, and reprovisioned grants.",
         ),
         suite(
             "event-spine-processes",
@@ -1137,7 +1139,7 @@ mod tests {
         ));
         assert!(check.command.args.contains(&"account_admission"));
         let discovery = check.discovery.ok_or("account discovery missing")?;
-        assert_eq!(discovery.expected.len(), 14);
+        assert_eq!(discovery.expected.len(), 16);
         let complete = discovery
             .expected
             .iter()
@@ -1201,9 +1203,9 @@ mod tests {
             }
         }
         let inventory = ignored_inventory();
-        // Includes the account audit backup and restore proof.
-        assert_eq!(inventory.len(), 183);
-        assert_eq!(inventory.iter().collect::<BTreeSet<_>>().len(), 183);
+        // Includes the same-commit evaluation trace proofs.
+        assert_eq!(inventory.len(), 185);
+        assert_eq!(inventory.iter().collect::<BTreeSet<_>>().len(), 185);
         let expected = inventory
             .into_iter()
             .filter(|identity| *identity != "messaging::tests::payload_decode_throughput_probe")

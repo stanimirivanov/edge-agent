@@ -7,6 +7,74 @@ use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
 
 #[tokio::test]
+#[ignore = "requires isolated EDGEAGENT_POSTGRES_URL"]
+async fn owner_exports_each_audit_revision_with_its_original_run_checkpoint() -> Result<(), Error> {
+    let mut database = Database::new("execution-settlement-call-itm").await?;
+    let result = AssertUnwindSafe(async {
+        for index in 0..9 {
+            database
+                .spawn(index, "apply", 1, &format!("trace-{index}"))?
+                .success()
+                .await?;
+        }
+        let original = database.audit_frames().await?;
+        assert_eq!(original.len(), 10);
+        database
+            .evaluation_refusal(None, 3, 2, "audit_unauthorized")
+            .await?;
+        let mut after = None;
+        for expected in original.chunks(3) {
+            let page = database.evaluation_page(after, 3, 1).await?;
+            assert_eq!(page.owner_revision, 9);
+            assert_eq!(page.samples.len(), expected.len());
+            for (sample, frame) in page.samples.iter().zip(expected) {
+                assert_eq!(&sample.frame, frame);
+                let revision = frame.state().revision as usize;
+                let clock = database.evaluation_checkpoint_time(&sample.checkpoint)?;
+                assert_eq!(clock, [0, 1, 1, 1, 2, 2, 121, 122, 125, 126][revision]);
+                after = Some(frame.state().revision);
+            }
+        }
+        assert!(
+            database
+                .evaluation_page(after, 3, 1)
+                .await?
+                .samples
+                .is_empty()
+        );
+        database.substitute_evaluation_checkpoint(9, 0).await?;
+        database
+            .evaluation_refusal(Some(8), 3, 1, "evaluation_checkpoint_invalid")
+            .await?;
+        Ok(())
+    })
+    .catch_unwind()
+    .await;
+    database.finish(result).await
+}
+
+#[tokio::test]
+#[ignore = "requires isolated EDGEAGENT_POSTGRES_URL"]
+async fn evaluation_export_refuses_a_short_page_at_the_owner_high_water() -> Result<(), Error> {
+    let mut database = Database::new("cash").await?;
+    let result = AssertUnwindSafe(async {
+        for index in 0..2 {
+            database
+                .spawn(index, "apply", 1, &format!("trace-gap-{index}"))?
+                .success()
+                .await?;
+        }
+        database.remove_audit_revision(2).await?;
+        database
+            .evaluation_refusal(None, 8, 1, "evaluation_history_missing")
+            .await
+    })
+    .catch_unwind()
+    .await;
+    database.finish(result).await
+}
+
+#[tokio::test]
 #[ignore = "requires the disposable local PostgreSQL Compose fixture"]
 async fn audit_owner_backup_restores_the_projection_without_duplicate_effects() -> Result<(), Error>
 {
@@ -202,6 +270,9 @@ async fn audit_history_rolls_back_with_worker_death_and_lost_result_replays_once
             .failure("p08_injected_failure")
             .await?;
         assert!(database.audit_page(None, 8, 1).await.is_err());
+        database
+            .evaluation_refusal(None, 8, 1, "evaluation_history_missing")
+            .await?;
         let mut killed = database.spawn(0, "before", 1, "audit-killed")?;
         killed.stage("READY").await?;
         killed.kill().await?;
@@ -211,11 +282,21 @@ async fn audit_history_rolls_back_with_worker_death_and_lost_result_replays_once
         lost.kill().await?;
         let first = database.audit_page(None, 8, 1).await?;
         assert_eq!(first.frames.len(), 2);
+        let trace = database.evaluation_page(None, 8, 1).await?;
+        assert_eq!(trace.samples.len(), 2);
         database
             .spawn(0, "apply", 1, "audit-semantic-retry")?
             .success()
             .await?;
         assert_eq!(database.audit_page(None, 8, 1).await?.frames, first.frames);
+        let replayed = database.evaluation_page(None, 8, 1).await?;
+        assert!(
+            replayed
+                .samples
+                .iter()
+                .map(|sample| &sample.checkpoint)
+                .eq(trace.samples.iter().map(|sample| &sample.checkpoint))
+        );
         let before = database.checkpoints().await?;
         database.remove_audit_history().await?;
         database
@@ -224,6 +305,10 @@ async fn audit_history_rolls_back_with_worker_death_and_lost_result_replays_once
             .await?;
         assert_eq!(database.checkpoints().await?, before);
         database.restore_audit_history(&first.frames).await?;
+        assert_eq!(database.audit_page(None, 8, 1).await?.frames, first.frames);
+        database
+            .evaluation_refusal(None, 8, 1, "evaluation_history_missing")
+            .await?;
         database
             .spawn(1, "apply", 1, "audit-denied-second")?
             .success()

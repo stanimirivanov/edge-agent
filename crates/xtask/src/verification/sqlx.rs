@@ -432,6 +432,7 @@ mod tests {
                 "0002_evidence_execution.sql",
                 "0003_account_settlement.sql",
                 "0004_account_audit.sql",
+                "0005_evaluation_trace.sql",
             ]
             .map(OsStr::new)
         );

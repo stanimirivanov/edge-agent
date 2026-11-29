@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO simulation_account_audit\n            (account,revision,payload,evaluation_checkpoint,evaluation_binding)\n         VALUES($1,$2,$3,$4,$5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Bytea",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9736bc26aa98e18f6775a2f9f3651e8bf001a3d30c1faed2df9cf93f92d0e91b"
+}

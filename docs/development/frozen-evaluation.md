@@ -47,11 +47,12 @@ postlude configuration, not an ordinary quote used as a final mark.
 
 For each case supply `EvaluationTrace` with genesis through every contiguous
 owner revision, expected high-water, and each frame's atomically retained P05
-checkpoint. The current owner export API exposes frames, not historical run
-checkpoints; a production runner must retain/authenticate these together before
-using this API. Do not synthesize past checkpoints from current state or grant
-evaluation access to peer private tables. This PR adds a pure consumer and
-synthetic qualification, not that transport/history export capability.
+checkpoint. Inside the [ExecutionSimulator owner adapter](account-audit.md#historical-evaluation-export),
+`export_evaluation_trace` provides both in authenticated bounded pages. Start at
+genesis and require the expected final revision and the same owner high-water
+across all pages. The evaluator still checks the complete chain, chronology and
+case bindings. This adapter does not activate public transport or assemble and
+retain evaluation reports.
 
 `evaluate` checks common account/funding/inventory/valuation/risk genesis, case
 bindings, P12 hash-chain and financial reconciliation, virtual time/cursor
