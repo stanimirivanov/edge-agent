@@ -1,4 +1,5 @@
 //! Isolated, owned database and real process fixtures. Financial data is synthetic.
+use edgeagent_contracts::audit::AccountAuditFrame;
 use edgeagent_contracts::{MessageEnvelope, simulation::OrderAdmission};
 use edgeagent_event_spine_conformance::accounts::Scenario;
 use edgeagent_inbox_postgres::PostgresInbox;
@@ -326,6 +327,69 @@ impl Database {
         )
         .await?)
     }
+    pub async fn audit_frames(&mut self) -> Result<Vec<AccountAuditFrame>, Error> {
+        collect_audit(&mut self.connection, &self.case).await
+    }
+    pub async fn restore_audit_backup(&mut self) -> Result<Vec<AccountAuditFrame>, Error> {
+        let dump = tokio::time::timeout(
+            Duration::from_secs(30),
+            postgres_tool("pg_dump")
+                .args([
+                    "--dbname=edgeagent",
+                    "--format=custom",
+                    "--schema",
+                    &self.schema,
+                ])
+                .stdin(Stdio::null())
+                .stderr(Stdio::inherit())
+                .output(),
+        )
+        .await??;
+        if !dump.status.success() {
+            return Err(format!("account fixture pg_dump failed: {}", dump.status).into());
+        }
+
+        let target = format!("{}_restore", self.schema);
+        ddl(
+            &mut self.connection,
+            format!("CREATE DATABASE {target} TEMPLATE template0"),
+        )
+        .await?;
+        let result = async {
+            let mut restore = postgres_tool("pg_restore")
+                .args([
+                    "--dbname",
+                    &target,
+                    "--single-transaction",
+                    "--no-owner",
+                    "--no-acl",
+                ])
+                .stdin(Stdio::piped())
+                .spawn()?;
+            tokio::time::timeout(Duration::from_secs(30), async {
+                let mut input = restore.stdin.take().ok_or("pg_restore stdin unavailable")?;
+                let transfer = input.write_all(&dump.stdout).await;
+                drop(input);
+                let status = restore.wait().await?;
+                if !status.success() {
+                    return Err(format!("account fixture pg_restore failed: {status}").into());
+                }
+                Ok::<_, Error>(transfer?)
+            })
+            .await??;
+
+            let options: PgConnectOptions = self.url.parse()?;
+            let mut restored = PgConnection::connect_with(&options.database(&target)).await?;
+            ddl(&mut restored, format!("SET search_path TO {}", self.schema)).await?;
+            collect_audit(&mut restored, &self.case).await
+        }
+        .await;
+        let cleanup = ddl(&mut self.connection, format!("DROP DATABASE {target}")).await;
+        // The fresh database is disposable even when restore or export fails.
+        let frames = result?;
+        cleanup?;
+        Ok(frames)
+    }
     pub async fn assert_audit_grants(&mut self) -> Result<(), Error> {
         let (update,delete):(bool,bool)=sqlx::query_as("SELECT has_table_privilege($1,'simulation_account_audit','UPDATE'),has_table_privilege($1,'simulation_account_audit','DELETE')").bind(&self.role).fetch_one(&mut self.connection).await?;
         assert!(!update && !delete);
@@ -491,6 +555,46 @@ impl Database {
         }
     }
 }
+async fn collect_audit(
+    connection: &mut PgConnection,
+    case: &str,
+) -> Result<Vec<AccountAuditFrame>, Error> {
+    let scenario = Scenario::new(case)?;
+    let context = scenario.context(1)?;
+    let mut frames = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page =
+            edgeagent_simulation_postgres::export_audit(connection, &context, cursor, 2).await?;
+        if page.frames.is_empty() {
+            return Ok(frames);
+        }
+        cursor = page.frames.last().map(|frame| frame.state().revision);
+        frames.extend(page.frames);
+    }
+}
+
+fn postgres_tool(tool: &str) -> Command {
+    let mut command = Command::new("docker");
+    command
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .args([
+            "compose",
+            "--env-file",
+            "deploy/local/.env.example",
+            "-f",
+            "deploy/local/compose.yaml",
+            "exec",
+            "-T",
+            "postgres",
+            tool,
+            "--username=edgeagent",
+            "--no-password",
+        ])
+        .kill_on_drop(true);
+    command
+}
+
 async fn ddl(connection: &mut PgConnection, sql: String) -> Result<(), Error> {
     // Only numeric PID/counter-owned identifiers enter this fixture-only DDL.
     // No user strings, evidence or financial values enter SQL identifiers.
