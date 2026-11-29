@@ -99,6 +99,7 @@ const ACCOUNT_ADMISSION: Target = Target {
     package: "edgeagent-event-spine-conformance",
     name: "account_admission",
     identities: &[
+        "audit_backup_recovers_on_a_fresh_instance_with_least_privilege",
         "audit_owner_backup_restores_the_projection_without_duplicate_effects",
         "audit_owner_export_rebuild_checkpoint_and_reordered_backfill_reconcile",
         "audit_history_rolls_back_with_worker_death_and_lost_result_replays_once",
@@ -579,7 +580,7 @@ pub(super) fn checks() -> Vec<Check> {
             "account-admission-processes",
             &ACCOUNT_ADMISSION,
             ACCOUNT_ADMISSION_DEPENDENCIES,
-            "Independent restricted workers prove synthetic admission, execution, accounting, and process recovery. The local PostgreSQL Compose service supplies native tools for a logical account-audit backup and restore into a fresh database.",
+            "Independent restricted workers prove synthetic admission, execution, accounting, and process recovery. Logical account-audit restore checks cover a fresh database and a separate PostgreSQL instance with explicitly reprovisioned grants.",
         ),
         suite(
             "event-spine-processes",
@@ -1136,7 +1137,7 @@ mod tests {
         ));
         assert!(check.command.args.contains(&"account_admission"));
         let discovery = check.discovery.ok_or("account discovery missing")?;
-        assert_eq!(discovery.expected.len(), 13);
+        assert_eq!(discovery.expected.len(), 14);
         let complete = discovery
             .expected
             .iter()
@@ -1201,8 +1202,8 @@ mod tests {
         }
         let inventory = ignored_inventory();
         // Includes the account audit backup and restore proof.
-        assert_eq!(inventory.len(), 182);
-        assert_eq!(inventory.iter().collect::<BTreeSet<_>>().len(), 182);
+        assert_eq!(inventory.len(), 183);
+        assert_eq!(inventory.iter().collect::<BTreeSet<_>>().len(), 183);
         let expected = inventory
             .into_iter()
             .filter(|identity| *identity != "messaging::tests::payload_decode_throughput_probe")
