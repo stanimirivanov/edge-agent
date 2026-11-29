@@ -19,7 +19,8 @@ pub use execution::{
 pub use settlement::{SettlementContext, SettlementLimits, SettlementStep, provision_settlement};
 
 pub use audit::{
-    AuditPage, EvaluationPage, EvaluationRecord, export_audit, export_evaluation_trace,
+    AccountHistory, AuditPage, EvaluationPage, EvaluationRecord, export_audit,
+    export_evaluation_trace,
 };
 pub use context::{AdmissionContext, AdmissionLimits};
 pub use provision::{InitialInventory, InitialValuation, provision};

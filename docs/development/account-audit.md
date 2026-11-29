@@ -133,7 +133,55 @@ audit `INSERT` grant at cutover. PostgreSQL then refuses the old write shape.
 Keep the additive schema and preserved records when rolling readers back. This
 proof exercises the legacy SQL shape and V1 export with synthetic credentials.
 
+## Local account history socket
+
+[ADR-0133](../decisions/0133-authorize-local-account-history-by-peer-uid.md)
+defines the opt-in `edgeagent-execution-simulator serve-account-history` mode.
+Provision a dedicated socket directory and keep its pathname under trusted
+operator control. The directory must exist and deny group and other writes.
+The service binds a new socket with mode `0660`. Give the intended client
+filesystem access and run it under the configured dedicated UID. Stop the
+service before removing a stale socket. A preexisting path prevents startup.
+
+| Setting | Value |
+|---|---|
+| `EDGEAGENT_ACCOUNT_HISTORY_SOCKET` | Absolute pathname for the new Unix socket. |
+| `EDGEAGENT_ACCOUNT_HISTORY_UID` | Decimal numeric UID of the allowed caller, as seen by the owner. |
+| `EDGEAGENT_ACCOUNT_HISTORY_PRINCIPAL` | Nonzero 32-digit lowercase hex principal in the existing account grants. |
+| `EDGEAGENT_ACCOUNT_HISTORY_ACCOUNT` | 32-digit lowercase hex account identity. |
+| `EDGEAGENT_ACCOUNT_HISTORY_CONFIGURATION` | 64-digit lowercase hex admission-configuration digest. |
+| `EDGEAGENT_ACCOUNT_HISTORY_MANIFEST` | Owner-controlled regular file with the exact retained P05 canonical run manifest. |
+| `EDGEAGENT_SIMULATOR_SCHEMA` | Private owner schema, starting with `sim_` and using lowercase ASCII letters, digits and underscores. |
+| `EDGEAGENT_POSTGRES_URL` | Connection for a dedicated role with schema usage and SELECT on `simulation_account`, `simulation_account_grant` and `simulation_account_audit`. Apply migrations through 0005 before starting. |
+
+Send one JSON object per connection, at most 512 bytes, then shut down the
+write half and read the response through EOF. The owner serves one request at
+a time with a ten-second connection deadline. For example:
+
+```json
+{"version":1,"kind":"audit","after":0,"limit":2,"expected_high_water":7}
+```
+
+Use `audit` for frames or `evaluation` for frames paired with same-commit
+continuations. The limit is 1–8. Omit `after` (or send null) to start at genesis.
+On success, the response contains `version: 1`, `owner_revision` and an ordered
+`records` array. Each entry contains the canonical `frame` object and, for
+evaluation only, the lowercase hexadecimal `checkpoint`. The cursor is
+exclusive. A cursor exactly at the high-water returns an empty page.
+
+Omit `expected_high_water` on the first read, then pin the observed revision
+on subsequent reads of a fixed snapshot. With a pin mismatch, discard the
+partial snapshot and restart. A refusal contains only `error` with code
+`denied`, `invalid_request`, `high_water_changed`, `history_unavailable` or
+`unavailable`. Treat a timeout, disconnect or incomplete response as a failed
+page. Legacy rows without continuations still support audit reads and cause
+evaluation reads of those rows to return `history_unavailable`.
+
 ## Verification
+
+`cargo xtask verify --check account-history-processes` runs the packaged
+owner command against disposable PostgreSQL with synthetic inputs and a
+restricted reader login.
 
 `cargo xtask verify` includes protected `account-audit-contracts` discovery and
 six named default replay/contract proofs. `cargo xtask verify --check

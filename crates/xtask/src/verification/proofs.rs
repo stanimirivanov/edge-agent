@@ -105,6 +105,8 @@ const ACCOUNT_ADMISSION: Target = Target {
         "account_projection_backfills_a_gap_and_matches_a_clean_rebuild",
         "owner_exports_each_audit_revision_with_its_original_run_checkpoint",
         "evaluation_export_refuses_a_short_page_at_the_owner_high_water",
+        "audit_export_refuses_a_short_page_at_the_owner_high_water",
+        "owner_refuses_a_continuation_after_the_pinned_high_water_changes",
         "audit_backup_recovers_on_a_fresh_instance_with_least_privilege",
         "audit_owner_backup_restores_the_projection_without_duplicate_effects",
         "audit_owner_export_rebuild_checkpoint_and_reordered_backfill_reconcile",
@@ -120,6 +122,11 @@ const ACCOUNT_ADMISSION: Target = Target {
         "settlement_worker_death_and_lost_result_preserve_atomic_journals_and_cash",
         "settlement_competitors_authorization_conflicts_and_tampering_cannot_repay_a_position",
     ],
+};
+const ACCOUNT_HISTORY: Target = Target {
+    package: "edgeagent-execution-simulator",
+    name: "account_history",
+    identities: &["socket_rechecks_the_owner_grant_between_pages"],
 };
 const ACCOUNT_ADMISSION_DEPENDENCIES: &[Requirement] = &[
     Requirement::Environment("EDGEAGENT_POSTGRES_URL"),
@@ -589,6 +596,12 @@ pub(super) fn checks() -> Vec<Check> {
             "Independent restricted workers prove synthetic admission, execution, accounting, and process recovery. Account audit proofs cover same-commit traces, logical restore, and restart/backfill/rebuild in a private projector schema.",
         ),
         suite(
+            "account-history-processes",
+            &ACCOUNT_HISTORY,
+            POSTGRES,
+            "The packaged owner command serves synthetic history by Unix peer UID and current account grant, with bounded pages and fail-closed legacy handling.",
+        ),
+        suite(
             "event-spine-processes",
             &PROCESS_ACCEPTANCE,
             PROCESS_DEPENDENCIES,
@@ -877,6 +890,7 @@ pub(super) fn ignored_inventory() -> Vec<&'static str> {
         REGISTRY_TOPOLOGY,
         PROCESS_ACCEPTANCE,
         ACCOUNT_ADMISSION,
+        ACCOUNT_HISTORY,
         ACQUISITION_LEDGER,
         ACQUISITION_TERMINAL,
         QUALIFICATION_OWNER,
@@ -1143,7 +1157,7 @@ mod tests {
         ));
         assert!(check.command.args.contains(&"account_admission"));
         let discovery = check.discovery.ok_or("account discovery missing")?;
-        assert_eq!(discovery.expected.len(), 20);
+        assert_eq!(discovery.expected.len(), 22);
         let complete = discovery
             .expected
             .iter()
@@ -1192,7 +1206,7 @@ mod tests {
     -> Result<(), Box<dyn Error>> {
         let mut executed = Vec::new();
         let checks = checks();
-        assert_eq!(checks.len(), 52);
+        assert_eq!(checks.len(), 53);
         for check in checks {
             let discovery = check.discovery.ok_or("every proof requires discovery")?;
             assert!(discovery.ignored);
@@ -1208,8 +1222,8 @@ mod tests {
         }
         let inventory = ignored_inventory();
         // Includes the owner and projector upgrade proof.
-        assert_eq!(inventory.len(), 189);
-        assert_eq!(inventory.iter().collect::<BTreeSet<_>>().len(), 189);
+        assert_eq!(inventory.len(), 192);
+        assert_eq!(inventory.iter().collect::<BTreeSet<_>>().len(), 192);
         let expected = inventory
             .into_iter()
             .filter(|identity| *identity != "messaging::tests::payload_decode_throughput_probe")

@@ -336,6 +336,18 @@ impl Database {
         )
         .await?)
     }
+    pub async fn pinned_audit_page(
+        &mut self,
+        after: u64,
+        owner_revision: u64,
+    ) -> Result<edgeagent_simulation_postgres::AuditPage, Error> {
+        let scenario = Scenario::new(&self.case)?;
+        let context = scenario.context(1)?;
+        Ok(context
+            .history()
+            .audit(&mut self.connection, Some(after), 8, Some(owner_revision))
+            .await?)
+    }
     pub async fn audit_frames(&mut self) -> Result<Vec<AccountAuditFrame>, Error> {
         collect_audit(&mut self.connection, &self.case).await
     }

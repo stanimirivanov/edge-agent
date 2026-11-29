@@ -32,7 +32,7 @@ tokio = { workspace = true, features = ["signal", "time"] }
 url.workspace = true
 
 [dev-dependencies]
-edgeagent-event-spine-conformance = { path = "../../crates/event-spine-conformance" }
+edgeagent-event-spine-conformance.workspace = true
 tokio = { workspace = true, features = ["process", "io-util", "net", "sync"] }
 
 [lints]

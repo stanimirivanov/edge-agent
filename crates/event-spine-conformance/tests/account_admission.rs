@@ -379,6 +379,66 @@ async fn owner_exports_each_audit_revision_with_its_original_run_checkpoint() ->
 
 #[tokio::test]
 #[ignore = "requires isolated EDGEAGENT_POSTGRES_URL"]
+async fn owner_refuses_a_continuation_after_the_pinned_high_water_changes() -> Result<(), Error> {
+    let mut database = Database::new("cash").await?;
+    let result = AssertUnwindSafe(async {
+        database
+            .spawn(0, "apply", 1, "pinned-water-seed")?
+            .success()
+            .await?;
+        let first = database.audit_page(None, 1, 1).await?;
+        let pinned = first.owner_revision;
+        assert_eq!(first.frames[0].state().revision, 0);
+        let cursor = pinned;
+        assert!(
+            database
+                .pinned_audit_page(cursor, pinned)
+                .await?
+                .frames
+                .is_empty()
+        );
+        database
+            .spawn(1, "apply", 1, "pinned-water")?
+            .success()
+            .await?;
+        let Err(error) = database.pinned_audit_page(cursor, pinned).await else {
+            return Err("a changed high-water must refuse the continuation".into());
+        };
+        let failure = error.downcast::<edgeagent_messaging::HandlerFailure>()?;
+        assert_eq!(failure.code().as_str(), "audit_high_water_changed");
+        Ok(())
+    })
+    .catch_unwind()
+    .await;
+    database.finish(result).await
+}
+
+#[tokio::test]
+#[ignore = "requires isolated EDGEAGENT_POSTGRES_URL"]
+async fn audit_export_refuses_a_short_page_at_the_owner_high_water() -> Result<(), Error> {
+    let mut database = Database::new("cash").await?;
+    let result = AssertUnwindSafe(async {
+        for index in 0..2 {
+            database
+                .spawn(index, "apply", 1, &format!("audit-tail-gap-{index}"))?
+                .success()
+                .await?;
+        }
+        database.remove_audit_revision(2).await?;
+        let Err(error) = database.audit_page(None, 8, 1).await else {
+            return Err("an incomplete page must not be exported".into());
+        };
+        let failure = error.downcast::<edgeagent_messaging::HandlerFailure>()?;
+        assert_eq!(failure.code().as_str(), "audit_history_missing");
+        Ok(())
+    })
+    .catch_unwind()
+    .await;
+    database.finish(result).await
+}
+
+#[tokio::test]
+#[ignore = "requires isolated EDGEAGENT_POSTGRES_URL"]
 async fn evaluation_export_refuses_a_short_page_at_the_owner_high_water() -> Result<(), Error> {
     let mut database = Database::new("cash").await?;
     let result = AssertUnwindSafe(async {

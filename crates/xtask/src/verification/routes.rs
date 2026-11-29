@@ -192,6 +192,11 @@ const ROUTES: &[Route] = &[
         ],
     },
     Route {
+        matcher: Matcher::Prefix("services/execution-simulator/"),
+        guides: &["docs/development/account-audit.md"],
+        checks: &["account-history-processes"],
+    },
+    Route {
         matcher: Matcher::Exact("services/audit-projector/src/account.rs"),
         guides: &["docs/development/account-audit.md"],
         checks: &["account-admission-processes"],
@@ -1385,6 +1390,7 @@ const ROUTES: &[Route] = &[
         checks: &[
             "account-audit-contracts",
             "account-admission-processes",
+            "account-history-processes",
             "sqlx-metadata",
         ],
     },
