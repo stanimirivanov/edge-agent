@@ -89,6 +89,29 @@ explicitly funded new run. No financial backfill or reconstruction is guessed.
 Rollback pauses ingress and preserves all immutable records. An older writer
 must not resume a logged run because it would omit later revisions.
 
+## Historical evaluation export
+
+Migration 0005 adds nullable checkpoint and pair-digest columns to the audit
+table. Apply it before upgrading writers. New genesis and transition rows capture
+the root's exact run checkpoint in the same transaction as the audit frame. The
+pair digest binds the checkpoint to the frame's account, run, configuration and
+revision. It detects mismatched retained bytes. The verified principal and owner
+storage remain the authority.
+
+`export_evaluation_trace` is a distinct internal owner adapter read. It requires
+the original account configuration and the existing verified account grant on
+each page. It returns up to eight contiguous frame/checkpoint pairs and the owner
+revision, following the same exclusive cursor as `export_audit`. Evaluation must
+start at genesis and reach its expected final revision at a stable owner revision.
+Missing history or invalid checkpoints refuse the page. Existing audit-only rows
+remain readable through `export_audit`. Their continuation history cannot be
+reconstructed from the current root. Start a fully retained run for evaluation.
+
+Keep runtime access to the audit table append-only. Apply the additive migration
+with the existing grant boundary. Rollback can leave the columns in place. If an
+older writer commits audit-only rows, the resulting history is ineligible for
+evaluation. This export stays inside the account owner boundary.
+
 ## Verification
 
 `cargo xtask verify` includes protected `account-audit-contracts` discovery and

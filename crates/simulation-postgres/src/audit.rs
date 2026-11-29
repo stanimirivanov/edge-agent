@@ -11,7 +11,9 @@ use edgeagent_simulation_domain::{
 };
 use sqlx::{PgConnection, Postgres, Transaction};
 
+mod evaluation;
 mod orders;
+pub use evaluation::{EvaluationPage, EvaluationRecord, export_evaluation_trace};
 
 /// Bounded owner export page; high-water is not a timestamp/freshness guarantee.
 pub struct AuditPage {
@@ -44,6 +46,41 @@ pub async fn export_audit(
     if !(1..=8).contains(&limit) {
         return Err(permanent("audit_capacity"));
     }
+    let revision = authorized_revision(connection, context, after).await?;
+    let water = unsigned(revision)?;
+    let cursor = after.map(signed).transpose()?.unwrap_or(-1);
+    let limit = signed(limit as u64)?;
+    let rows = sqlx::query!(
+        "SELECT revision, payload FROM simulation_account_audit
+         WHERE account = $1 AND revision > $2 AND revision <= $3
+         ORDER BY revision LIMIT $4",
+        context.account(),
+        cursor,
+        revision,
+        limit
+    )
+    .fetch_all(&mut *connection)
+    .await
+    .map_err(storage)?;
+    let first_revision = after.map_or(0, |n| n + 1);
+    let mut frames = Vec::with_capacity(rows.len());
+    for (expected, row) in (first_revision..).zip(rows) {
+        frames.push(decode_frame(context, expected, row.revision, &row.payload)?);
+    }
+    if frames.is_empty() && after != Some(water) {
+        return Err(permanent("audit_history_missing"));
+    }
+    Ok(AuditPage {
+        frames,
+        owner_revision: water,
+    })
+}
+
+async fn authorized_revision(
+    connection: &mut PgConnection,
+    context: &AdmissionContext<'_>,
+    after: Option<u64>,
+) -> Result<i64, HandlerFailure> {
     let account = context.account();
     let root = sqlx::query!(
         "SELECT a.revision, a.configuration
@@ -64,41 +101,25 @@ pub async fn export_audit(
     if after.is_some_and(|n| n > water) {
         return Err(permanent("audit_cursor"));
     }
-    let cursor = after.map(signed).transpose()?.unwrap_or(-1);
-    let limit = signed(limit as u64)?;
-    let rows = sqlx::query!(
-        "SELECT revision, payload FROM simulation_account_audit
-         WHERE account = $1 AND revision > $2 AND revision <= $3
-         ORDER BY revision LIMIT $4",
-        account,
-        cursor,
-        root.revision,
-        limit
-    )
-    .fetch_all(&mut *connection)
-    .await
-    .map_err(storage)?;
-    let first_revision = after.map_or(0, |n| n + 1);
-    let mut frames = Vec::with_capacity(rows.len());
-    for (expected, row) in (first_revision..).zip(rows) {
-        let frame = AccountAuditFrame::decode(&row.payload).map_err(|_| invariant())?;
-        if unsigned(row.revision)? != expected
-            || frame.state().revision != expected
-            || frame.state().account != account
-            || frame.state().run != hex(&context.manifest.digest().bytes())
-            || frame.state().configuration != hex(&context.configuration.bytes())
-        {
-            return Err(invariant());
-        }
-        frames.push(frame);
+    Ok(root.revision)
+}
+
+fn decode_frame(
+    context: &AdmissionContext<'_>,
+    expected: u64,
+    revision: i64,
+    payload: &[u8],
+) -> Result<AccountAuditFrame, HandlerFailure> {
+    let frame = AccountAuditFrame::decode(payload).map_err(|_| invariant())?;
+    if unsigned(revision)? != expected
+        || frame.state().revision != expected
+        || frame.state().account != context.account()
+        || frame.state().run != hex(&context.manifest.digest().bytes())
+        || frame.state().configuration != hex(&context.configuration.bytes())
+    {
+        return Err(invariant());
     }
-    if frames.is_empty() && after != Some(water) {
-        return Err(permanent("audit_history_missing"));
-    }
-    Ok(AuditPage {
-        frames,
-        owner_revision: water,
-    })
+    Ok(frame)
 }
 pub(crate) async fn require_unstarted(
     tx: &mut Transaction<'_, Postgres>,
@@ -144,7 +165,7 @@ pub(crate) async fn capture(
 ) -> Result<(), HandlerFailure> {
     let account = context.account();
     let root = sqlx::query!(
-        r#"SELECT a.revision, a.input_revision, a.cash_cents, a.risk_checkpoint,
+        r#"SELECT a.revision, a.input_revision, a.cash_cents, a.risk_checkpoint, a.run_checkpoint,
                   e.binding AS "execution?", s.binding AS "settlement?"
            FROM simulation_account a
            LEFT JOIN simulation_execution_config e USING (account)
@@ -268,11 +289,16 @@ pub(crate) async fn capture(
     };
     let frame = AccountAuditFrame::new(state, previous).map_err(|_| invariant())?;
     let payload = frame.encode().map_err(|_| invariant())?;
+    let binding = evaluation::checkpoint_binding(&payload, &root.run_checkpoint);
     sqlx::query!(
-        "INSERT INTO simulation_account_audit(account,revision,payload) VALUES($1,$2,$3)",
+        "INSERT INTO simulation_account_audit
+            (account,revision,payload,evaluation_checkpoint,evaluation_binding)
+         VALUES($1,$2,$3,$4,$5)",
         account,
         root.revision,
-        payload
+        payload,
+        root.run_checkpoint,
+        &binding[..]
     )
     .execute(&mut **tx)
     .await

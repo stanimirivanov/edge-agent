@@ -1,0 +1,67 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT revision, payload, evaluation_checkpoint, evaluation_binding\n         FROM simulation_account_audit\n         WHERE account = $1 AND revision > $2 AND revision <= $3\n         ORDER BY revision LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "revision",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "simulation_account_audit",
+            "name": "revision"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "payload",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "simulation_account_audit",
+            "name": "payload"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "evaluation_checkpoint",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "simulation_account_audit",
+            "name": "evaluation_checkpoint"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "evaluation_binding",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "simulation_account_audit",
+            "name": "evaluation_binding"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "80852c55c5e9e51380a09bb067a27f2daa11ee57925842cfeddee3c284c69559"
+}

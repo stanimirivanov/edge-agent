@@ -178,6 +178,17 @@ impl Scenario {
             following,
         })
     }
+    /// Restore a checkpoint against this fixture's original invented manifest.
+    pub fn restore_run(
+        &self,
+        checkpoint: &[u8],
+    ) -> Result<edgeagent_simulation_domain::Run<'_>, Error> {
+        Ok(edgeagent_simulation_domain::Run::restore(
+            &self.manifest,
+            checkpoint,
+        )?)
+    }
+
     /// Bind a test principal outside the wire payload; only principal 1 is seeded.
     pub fn context(&self, principal: u128) -> Result<AdmissionContext<'_>, Error> {
         let slots = if self.has_settlement() {
