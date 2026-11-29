@@ -222,6 +222,14 @@ Work items:
 Completion means a model can improve presentation but cannot change facts,
 ranking, policy, publication, or order eligibility.
 
+Real model qualification is deferred in
+[#508](https://github.com/stanimirivanov/edge-agent/issues/508) until a
+higher-memory offline host is available. Qualification remains a gate for
+model-generated explanation activation and M06 sign-off. Independent work can
+proceed with synthetic inputs and deterministic explanations. Resume using the
+[qualification runbook](../development/explanation-qualification-m06-pr33.md)
+and the existing [offline review protocol](../decisions/0130-use-offline-models-for-explanation-review.md).
+
 ## M07 - Dry-run execution
 
 **Outcome:** Process simulated orders, fills, positions, cash, and P&L without a live path.
