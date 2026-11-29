@@ -4,6 +4,7 @@ use edgeagent_contracts::{MessageEnvelope, simulation::OrderAdmission};
 use edgeagent_event_spine_conformance::accounts::Scenario;
 use edgeagent_inbox_postgres::PostgresInbox;
 use edgeagent_outbox_postgres::PostgresOutbox;
+use futures_util::FutureExt;
 use sqlx::{Connection, Executor, PgConnection, Row, postgres::PgConnectOptions};
 use std::{
     process::Stdio,
@@ -14,6 +15,8 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, ChildStdout, Command},
 };
+#[path = "upgrade.rs"]
+mod upgrade;
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 static NEXT: AtomicU64 = AtomicU64::new(1);
 pub struct Database {
@@ -33,6 +36,10 @@ pub struct Worker {
 }
 impl Database {
     pub async fn new(case: &str) -> Result<Self, Error> {
+        Self::new_with_schema(case, edgeagent_simulation_postgres::MIGRATION_SQL).await
+    }
+
+    async fn new_with_schema(case: &str, migrations: &'static str) -> Result<Self, Error> {
         let url = std::env::var("EDGEAGENT_POSTGRES_URL")?;
         if url != "postgresql://edgeagent:edgeagent-local-postgres@127.0.0.1:5432/edgeagent" {
             return Err(
@@ -58,14 +65,14 @@ impl Database {
             next: 0,
             projector_schemas: Vec::new(),
         };
-        let setup = database.initialize().await;
+        let setup = database.initialize(migrations).await;
         if let Err(error) = setup {
             let _ = database.cleanup().await;
             return Err(error);
         }
         Ok(database)
     }
-    async fn initialize(&mut self) -> Result<(), Error> {
+    async fn initialize(&mut self, migrations: &'static str) -> Result<(), Error> {
         for migration in PostgresOutbox::MIGRATIONS
             .iter()
             .chain(PostgresInbox::MIGRATIONS.iter())
@@ -74,7 +81,7 @@ impl Database {
                 .execute(&mut self.connection)
                 .await?;
         }
-        sqlx::raw_sql(edgeagent_simulation_postgres::MIGRATION_SQL)
+        sqlx::raw_sql(migrations)
             .execute(&mut self.connection)
             .await?;
         let mut initializer = self.command(0, "initialize", 1, "initialize", false)?;
@@ -340,6 +347,15 @@ impl Database {
         &mut self,
         rebuild: bool,
     ) -> Result<sqlx::PgPool, Error> {
+        self.prepare_projector_schema(rebuild, &edgeagent_audit_projector::store::MIGRATIONS)
+            .await
+    }
+
+    async fn prepare_projector_schema(
+        &mut self,
+        rebuild: bool,
+        migrations: &[&'static str],
+    ) -> Result<sqlx::PgPool, Error> {
         let schema = self.projector_schema(rebuild);
         let role = format!("{schema}_reader");
         ddl(&mut self.connection, format!("CREATE SCHEMA {schema}")).await?;
@@ -348,8 +364,8 @@ impl Database {
         let mut owner =
             PgConnection::connect_with(&options.options([("search_path", schema.as_str())]))
                 .await?;
-        for migration in edgeagent_audit_projector::store::MIGRATIONS {
-            sqlx::raw_sql(migration).execute(&mut owner).await?;
+        for migration in migrations {
+            sqlx::raw_sql(*migration).execute(&mut owner).await?;
         }
         ddl(
             &mut owner,
@@ -393,29 +409,7 @@ impl Database {
     pub async fn evaluation_trace(
         &mut self,
     ) -> Result<edgeagent_audit_projector::evaluation::OwnerTrace, Error> {
-        let mut after = None;
-        let mut records = Vec::new();
-        loop {
-            let page = self.evaluation_page(after, 8, 1).await?;
-            if page.owner_revision != 9 {
-                return Err("synthetic evaluation case has an incomplete owner history".into());
-            }
-            after = page
-                .samples
-                .last()
-                .map(|sample| sample.frame.state().revision);
-            records.extend(
-                page.samples
-                    .into_iter()
-                    .map(|sample| (sample.frame, sample.checkpoint)),
-            );
-            if after == Some(page.owner_revision) {
-                return Ok(edgeagent_audit_projector::evaluation::OwnerTrace {
-                    records,
-                    owner_revision: page.owner_revision,
-                });
-            }
-        }
+        upgrade::collect_evaluation_trace(&mut self.connection, &self.case).await
     }
 
     pub async fn projector_owner_page(
@@ -495,24 +489,7 @@ impl Database {
         Ok(())
     }
     async fn audit_backup(&self) -> Result<Vec<u8>, Error> {
-        let dump = tokio::time::timeout(
-            Duration::from_secs(30),
-            postgres_tool("pg_dump")
-                .args([
-                    "--dbname=edgeagent",
-                    "--format=custom",
-                    "--schema",
-                    &self.schema,
-                ])
-                .stdin(Stdio::null())
-                .stderr(Stdio::inherit())
-                .output(),
-        )
-        .await??;
-        if !dump.status.success() {
-            return Err(format!("account fixture pg_dump failed: {}", dump.status).into());
-        }
-        Ok(dump.stdout)
+        backup_schemas(&[&self.schema]).await
     }
 
     pub async fn restore_audit_backup(&mut self) -> Result<Vec<AccountAuditFrame>, Error> {
@@ -532,7 +509,6 @@ impl Database {
         }
         .await;
         let cleanup = ddl(&mut self.connection, format!("DROP DATABASE {target}")).await;
-        // The fresh database is disposable even when restore or export fails.
         let frames = result?;
         cleanup?;
         Ok(frames)
@@ -540,6 +516,17 @@ impl Database {
 
     pub async fn restore_audit_on_fresh_instance(&self) -> Result<Vec<AccountAuditFrame>, Error> {
         let archive = self.audit_backup().await?;
+        self.with_restored_instance(&archive, async |options| {
+            self.audit_on_restored_instance(options).await
+        })
+        .await
+    }
+
+    async fn with_restored_instance<T>(
+        &self,
+        archive: &[u8],
+        inspect: impl AsyncFnOnce(PgConnectOptions) -> Result<T, Error>,
+    ) -> Result<T, Error> {
         let image =
             docker_output(postgres_compose().args(["images", "--quiet", "postgres"])).await?;
         let image = docker_id(&image)?;
@@ -563,19 +550,27 @@ impl Database {
         ]))
         .await?;
         let id = docker_id(&created)?;
-        let result = self.audit_on_restored_instance(id, &archive).await;
+        let result = std::panic::AssertUnwindSafe(async {
+            inspect(self.restore_into_instance(id, archive).await?).await
+        })
+        .catch_unwind()
+        .await;
         let cleanup =
             docker_output(Command::new("docker").args(["rm", "--force", "--volumes", id])).await;
-        let frames = result?;
-        cleanup?;
-        Ok(frames)
+        match result {
+            Ok(result) => result.and_then(|value| cleanup.map(|_| value)),
+            Err(panic) => {
+                cleanup?;
+                std::panic::resume_unwind(panic)
+            }
+        }
     }
 
-    async fn audit_on_restored_instance(
+    async fn restore_into_instance(
         &self,
         id: &str,
         archive: &[u8],
-    ) -> Result<Vec<AccountAuditFrame>, Error> {
+    ) -> Result<PgConnectOptions, Error> {
         docker_output(Command::new("docker").args(["start", id])).await?;
         let mapping = docker_output(Command::new("docker").args(["port", id, "5432/tcp"])).await?;
         let port = mapping
@@ -585,10 +580,10 @@ impl Database {
             .parse::<u16>()?;
         let options: PgConnectOptions = self.url.parse()?;
         let options = options.port(port);
-        let mut owner = tokio::time::timeout(Duration::from_secs(45), async {
+        tokio::time::timeout(Duration::from_secs(45), async {
             loop {
-                if let Ok(connection) = PgConnection::connect_with(&options).await {
-                    break connection;
+                if PgConnection::connect_with(&options).await.is_ok() {
+                    break;
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
@@ -606,6 +601,14 @@ impl Database {
             "--no-password",
         ]);
         restore_archive(restore, "edgeagent", archive).await?;
+        Ok(options)
+    }
+
+    async fn audit_on_restored_instance(
+        &self,
+        options: PgConnectOptions,
+    ) -> Result<Vec<AccountAuditFrame>, Error> {
+        let mut owner = PgConnection::connect_with(&options).await?;
         ddl(&mut owner, format!("SET search_path TO {}", self.schema)).await?;
         ddl(
             &mut owner,
@@ -900,6 +903,26 @@ async fn restore_archive(
         Ok(transfer?)
     })
     .await?
+}
+
+async fn backup_schemas(schemas: &[&str]) -> Result<Vec<u8>, Error> {
+    let mut command = postgres_tool("pg_dump");
+    command.args(["--dbname=edgeagent", "--format=custom", "--strict-names"]);
+    for schema in schemas {
+        command.args(["--schema", schema]);
+    }
+    let dump = tokio::time::timeout(
+        Duration::from_secs(30),
+        command
+            .stdin(Stdio::null())
+            .stderr(Stdio::inherit())
+            .output(),
+    )
+    .await??;
+    if !dump.status.success() {
+        return Err(format!("account fixture pg_dump failed: {}", dump.status).into());
+    }
+    Ok(dump.stdout)
 }
 
 async fn docker_output(command: &mut Command) -> Result<String, Error> {

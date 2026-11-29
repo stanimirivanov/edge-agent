@@ -101,7 +101,7 @@ One path and its revisions are not independent statistical samples. Output says
 return, calibration or regime claim is fabricated. Independent empirical paths,
 qualified marks, chronological population coverage, sensitivity beyond fees /
 virtual delays / participation (spread, queue/slippage), public storage/export,
-performance and restore qualification remain M08/M10 follow-through.
+performance and deployed restore qualification remain follow-through.
 
 ## Verification
 
@@ -120,3 +120,11 @@ are invented; no PostgreSQL, Docker, NATS, public cloud or paid services require
 retention proof with disposable PostgreSQL and synthetic case workers. It checks
 registration before case execution, exact owner-export replay, and refusal to
 publish or redispatch an incomplete registration.
+
+The same proof takes one logical archive of the four finished owner schemas and
+the projector schema while the synthetic writers are quiescent. Restore it on a
+fresh PostgreSQL instance from the fixture image and reapply separate owner-read
+and projector grants. Verify every owner revision and checkpoint, the completed
+report and its digest, the incomplete registration, and a clean rebuild of the
+account projection. This covers a coordinated logical restore of the synthetic
+records. Point-in-time and deployed profile recovery require separate proofs.
