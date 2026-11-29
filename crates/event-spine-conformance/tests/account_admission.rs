@@ -8,6 +8,130 @@ use std::panic::AssertUnwindSafe;
 
 #[tokio::test]
 #[ignore = "requires isolated EDGEAGENT_POSTGRES_URL"]
+async fn frozen_evaluation_is_registered_before_execution_and_replays_exact_owner_traces()
+-> Result<(), Error> {
+    use edgeagent_audit_domain::evaluation::{EvaluationCase, EvaluationPlan, SensitivityAxis::*};
+    use edgeagent_audit_projector::{
+        error::{Error as EvaluationStoreError, Kind},
+        evaluation::EvaluationStore,
+    };
+    use edgeagent_event_spine_conformance::accounts::{Scenario, at};
+
+    let cases = [
+        ("execution-settlement-call-itm", Baseline),
+        ("execution-settlement-call-itm@cost", Cost),
+        ("execution-settlement-call-itm@latency", Latency),
+        ("execution-settlement-call-itm@liquidity", Liquidity),
+    ];
+    let baseline = Scenario::new(cases[0].0)?;
+    let specs = cases
+        .iter()
+        .map(|(name, axis)| {
+            let scenario = Scenario::new(name)?;
+            let context = scenario.context(1)?;
+            let execution = scenario.execution(&context)?;
+            let settlement = scenario.settlement(&execution)?;
+            Ok::<_, Error>(EvaluationCase::new(
+                *axis,
+                scenario.execution_profile()?,
+                context.configuration(),
+                execution.binding(),
+                Some((
+                    scenario.settlement_evidence_identity()?,
+                    settlement.binding(),
+                )),
+                9,
+            ))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let plan = EvaluationPlan::new(baseline.run_manifest(), at(-1)?, (at(0)?, at(126)?), &specs)?;
+
+    let mut database = Database::new("cash").await?;
+    let mut owners = Vec::new();
+    let result = AssertUnwindSafe(async {
+        let pool = database.prepare_evaluation_store().await?;
+        let store = EvaluationStore::new(pool, "offline".into())?;
+        let observer = EvaluationStore::new(
+            database.account_projector_pool(false).await?,
+            "offline".into(),
+        )?;
+        assert!(!observer.registered(&plan).await?);
+        let report = store
+            .run(&plan, async || {
+                assert!(observer.registered(&plan).await?);
+                assert!(observer.report(&plan).await?.is_none());
+                async {
+                    for (case, _) in cases {
+                        owners.push(Database::new(case).await?);
+                        let owner = owners.last_mut().ok_or("owner fixture")?;
+                        for index in 0..9 {
+                            owner
+                                .spawn(index, "apply", 1, &format!("evaluation-{index}"))?
+                                .success()
+                                .await?;
+                        }
+                    }
+                    let mut traces = Vec::new();
+                    for owner in &mut owners {
+                        traces.push(owner.evaluation_trace().await?);
+                    }
+                    Ok::<_, Error>(traces)
+                }
+                .await
+                .map_err(|error| {
+                    eprintln!("synthetic evaluation fixture failed: {error}");
+                    EvaluationStoreError::new(Kind::Storage)
+                })
+            })
+            .await?;
+        let json: serde_json::Value = serde_json::from_slice(&report.bytes)?;
+        assert_eq!(json["uncertainty"], "not_estimated_single_synthetic_path");
+        assert_eq!(json["cases"].as_array().map(Vec::len), Some(4));
+        let mut traces = Vec::new();
+        for owner in &mut owners {
+            traces.push(owner.evaluation_trace().await?);
+        }
+        let replayed = observer.retain(&plan, &traces).await?;
+        assert_eq!(replayed.bytes, report.bytes);
+        assert_eq!(replayed.digest, report.digest);
+        let recovered = observer
+            .run(&plan, async || {
+                Err(EvaluationStoreError::new(Kind::Invalid))
+            })
+            .await?;
+        assert_eq!(recovered.bytes, report.bytes);
+        assert_eq!(recovered.digest, report.digest);
+
+        let incomplete =
+            EvaluationPlan::new(baseline.run_manifest(), at(-2)?, (at(0)?, at(126)?), &specs)?;
+        let Err(failure) = store.run(&incomplete, async || Ok(Vec::new())).await else {
+            return Err("an incomplete census produced a report".into());
+        };
+        assert_eq!(failure.kind(), Kind::Invalid);
+        assert!(observer.registered(&incomplete).await?);
+        assert!(observer.report(&incomplete).await?.is_none());
+        let Err(pending) = observer
+            .run(&incomplete, async || {
+                Err(EvaluationStoreError::new(Kind::Invalid))
+            })
+            .await
+        else {
+            return Err("an incomplete registration was reported as complete".into());
+        };
+        assert_eq!(pending.kind(), Kind::Gap);
+        assert!(observer.report(&incomplete).await?.is_none());
+        Ok(())
+    })
+    .catch_unwind()
+    .await;
+    for owner in owners {
+        owner.finish(Ok(Ok(()))).await?;
+    }
+    database.finish(result).await
+}
+
+#[tokio::test]
+#[ignore = "requires isolated EDGEAGENT_POSTGRES_URL"]
 async fn account_projection_resumes_after_restart_and_ignores_duplicate_delivery()
 -> Result<(), Error> {
     use edgeagent_audit_projector::account::AccountStore;

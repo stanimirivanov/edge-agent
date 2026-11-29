@@ -6,6 +6,24 @@ use edgeagent_simulation_postgres::{
     ExecutionAction, ExecutionContext, ExecutionStep, InitialPositionCost,
 };
 impl Scenario {
+    /// Frozen execution profile for the named one-factor synthetic case.
+    pub fn execution_profile(&self) -> Result<ExecutionProfile, Error> {
+        let (participation, fixed_fee, submit_secs) = match self.evaluation_axis.as_deref() {
+            Some("cost") => (10_000, 1_000_000, 1),
+            Some("latency") => (10_000, 500_000, 2),
+            Some("liquidity") => (5_000, 500_000, 1),
+            _ => (10_000, 500_000, 1),
+        };
+        Ok(ExecutionProfile::new(
+            rules()?,
+            participation,
+            fixed_fee,
+            250_000,
+            Duration::from_secs(submit_secs),
+            Duration::from_secs(2),
+        )?)
+    }
+
     /// Whether this fixture includes qualified synthetic execution, not just admission.
     #[must_use]
     pub fn has_execution(&self) -> bool {
@@ -20,14 +38,7 @@ impl Scenario {
         if !self.has_execution() {
             return Err("not an execution fixture".into());
         }
-        let profile = ExecutionProfile::new(
-            rules()?,
-            10_000,
-            500_000,
-            250_000,
-            Duration::from_secs(1),
-            Duration::from_secs(2),
-        )?;
+        let profile = self.execution_profile()?;
         let first = self.quotes.first().ok_or("first quote")?.fingerprint();
         let second = self.quotes.get(1).ok_or("second quote")?.fingerprint();
         let mut steps = Vec::new();

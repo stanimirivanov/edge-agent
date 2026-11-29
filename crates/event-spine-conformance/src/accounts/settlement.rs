@@ -26,6 +26,29 @@ impl Scenario {
         &self,
         execution: &'c ExecutionContext<'a, 'r, 'r>,
     ) -> Result<SettlementContext<'c, 'a, 'r, 'r>, Error> {
+        let (policy, fixing) = self.settlement_fixture()?;
+        let steps = vec![
+            SettlementStep::new(6, at(121)?, policy.clone(), vec![]),
+            SettlementStep::new(7, at(122)?, policy.clone(), vec![fixing.clone()]),
+            SettlementStep::new(8, at(125)?, policy.clone(), vec![fixing.clone()]),
+            SettlementStep::new(9, at(126)?, policy, vec![fixing]),
+        ];
+        Ok(SettlementContext::new(
+            execution,
+            steps,
+            SettlementLimits::new(2, 2)?,
+        )?)
+    }
+
+    /// Identity of the settlement policy and final evidence shared by all cases.
+    pub fn settlement_evidence_identity(&self) -> Result<ArtifactDigest, Error> {
+        let (policy, fixing) = self.settlement_fixture()?;
+        let mut bytes = policy.canonical_bytes();
+        bytes.extend(fixing.canonical_bytes());
+        Ok(ArtifactDigest::of(&bytes))
+    }
+
+    fn settlement_fixture(&self) -> Result<(SettlementPolicy, SyntheticFinalFixing), Error> {
         let policy = SettlementPolicy::new(
             option_for(&self.case)?,
             rules()?,
@@ -59,17 +82,7 @@ impl Scenario {
             IndexPoints::new(value, 0)?
         };
         let fixing = SyntheticFinalFixing::new(&policy, ObservationId::new(99)?, at(125)?, level)?;
-        let steps = vec![
-            SettlementStep::new(6, at(121)?, policy.clone(), vec![]),
-            SettlementStep::new(7, at(122)?, policy.clone(), vec![fixing.clone()]),
-            SettlementStep::new(8, at(125)?, policy.clone(), vec![fixing.clone()]),
-            SettlementStep::new(9, at(126)?, policy, vec![fixing]),
-        ];
-        Ok(SettlementContext::new(
-            execution,
-            steps,
-            SettlementLimits::new(2, 2)?,
-        )?)
+        Ok((policy, fixing))
     }
     /// Identity-only command; altered optimistic preconditions exercise conflict rejection.
     pub fn settlement_envelope(

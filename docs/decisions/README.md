@@ -243,3 +243,4 @@ How will the assumptions and consequences be verified?
 | [ADR-0129](0129-configure-qualified-explanation-deadlines.md) | Accepted | Configure qualified explanation deadlines. |
 | [ADR-0130](0130-use-offline-models-for-explanation-review.md) | Accepted | Use offline models for explanation review. |
 | [ADR-0131](0131-publish-digest-bound-source-contracts.md) | Accepted | Publish digest-bound source contracts. |
+| [ADR-0132](0132-retain-frozen-evaluation-plans-and-reports.md) | Accepted | Retain frozen evaluation plans and reports. |
