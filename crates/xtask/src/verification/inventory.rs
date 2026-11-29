@@ -2277,12 +2277,13 @@ pub(super) fn validate(checks: &[Check]) -> Result<(), String> {
                     }
                     expected_command.extend(["--exact", check.command.args[exact + 1]]);
                 }
-                // This owned wrapper builds the four binaries, then forwards the exact
-                // protected Cargo argv unchanged. No arbitrary script gains this exception.
-                let wrapped = matches!(check.id, "research-processes" | "research-image-owner")
-                    && check.command.program == Program::Python
-                    && check.command.args.first() == Some(&"scripts/verify_research_processes.py")
-                    && check.command.args.get(1..) == Some(expected_command.as_slice());
+                // Only the reviewed wrappers may build service binaries before
+                // forwarding the exact protected Cargo argv unchanged.
+                let wrapped = super::proofs::process_wrapper(check.id).is_some_and(|script| {
+                    check.command.program == Program::Python
+                        && check.command.args.first() == Some(&script)
+                        && check.command.args.get(1..) == Some(expected_command.as_slice())
+                });
                 if !wrapped
                     && (expected_command != check.command.args
                         || check.command.program != Program::Cargo)

@@ -56,7 +56,11 @@ pub fn run(args: &[String]) -> Result {
     if args.len() != 1
         || !matches!(
             args[0].as_str(),
-            "serve" | "offline-track" | "offline-once" | "offline-worker"
+            "serve"
+                | "offline-track"
+                | "offline-once"
+                | "offline-worker"
+                | "offline-account-catch-up"
         )
     {
         return Err("invalid projector mode".into());
@@ -111,6 +115,19 @@ async fn execute(mode: &str) -> Result {
             ("lock_timeout", "5000"),
         ]))
         .await?;
+    if mode == "offline-account-catch-up" {
+        let mut owner = crate::account_socket::Owner::new(
+            required("EDGEAGENT_PROJECTOR_ACCOUNT_SOCKET")?.into(),
+            required("EDGEAGENT_PROJECTOR_ACCOUNT_OWNER_UID")?.parse()?,
+            required("EDGEAGENT_PROJECTOR_ACCOUNT")?,
+        )?;
+        let store = crate::account::AccountStore::new(pool, scope, 8193)?;
+        let view = store
+            .catch_up(async |after, limit| owner.fetch(after, limit).await)
+            .await?;
+        println!("{}", view.state().revision);
+        return Ok(());
+    }
     let store = Arc::new(ProjectionStore::new(pool.clone(), scope)?);
     let result:Result=async {
         sqlx::query!("SELECT request_id FROM edgeagent_research_views LIMIT 0").fetch_all(&pool).await?;

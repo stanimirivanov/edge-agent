@@ -245,3 +245,4 @@ How will the assumptions and consequences be verified?
 | [ADR-0131](0131-publish-digest-bound-source-contracts.md) | Accepted | Publish digest-bound source contracts. |
 | [ADR-0132](0132-retain-frozen-evaluation-plans-and-reports.md) | Accepted | Retain frozen evaluation plans and reports. |
 | [ADR-0133](0133-authorize-local-account-history-by-peer-uid.md) | Accepted | Authorize local account history by peer UID. |
+| [ADR-0134](0134-rebuild-account-views-through-the-owner-socket.md) | Accepted | Rebuild account views through the owner socket. |
