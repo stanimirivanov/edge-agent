@@ -242,3 +242,4 @@ How will the assumptions and consequences be verified?
 | [ADR-0128](0128-require-gpu-admission-for-performance-probes.md) | Accepted | Require GPU admission for performance probes. |
 | [ADR-0129](0129-configure-qualified-explanation-deadlines.md) | Accepted | Configure qualified explanation deadlines. |
 | [ADR-0130](0130-use-offline-models-for-explanation-review.md) | Accepted | Use offline models for explanation review. |
+| [ADR-0131](0131-publish-digest-bound-source-contracts.md) | Accepted | Publish digest-bound source contracts. |
