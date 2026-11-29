@@ -24,9 +24,10 @@ and constraints before editing. Feedback sensors detect structural violations
 and behavioral regressions after a change. The shortest useful loop runs cheap
 checks first while preserving one documented acceptance command.
 
-This guide inventories the harness. It does not replace the canonical workflow
-in [CONTRIBUTING.md](../../CONTRIBUTING.md), implementation practice in the
-[engineering standards](engineering-standards.md). The executable contract
+This guide inventories the executable checks. [Agent skills](../../AGENTS.md#agent-skills)
+owns the contributor workflow. [Contributor requirements](../../CONTRIBUTING.md)
+and the [engineering standards](engineering-standards.md) define local constraints.
+The executable contract
 in [xtask](../../crates/xtask/src/verification.rs) owns verification commands;
 the [repository-quality workflow](../../.github/workflows/repository-quality.yml)
 owns CI environments and service cleanup.
@@ -481,17 +482,10 @@ actionable, and owned.
 
 ## Multi-PR execution plans
 
-Use a versioned execution plan when one approved outcome needs several
-dependent pull requests, especially for migrations, compatibility transitions,
-or architectural refactoring. Add the plan under `docs/development/plans/`
-with the first implementation slice; do not create an empty plans directory.
-
-The plan records the outcome, invariants, exclusions, relevant ADRs, ordered
-slices, compatibility, rollout and rollback, verification, and discoveries
-that change the sequence. Each slice remains independently reviewable and
-leaves the repository buildable. GitHub issues and milestones remain
-authoritative for delivery state, and ADRs remain authoritative for durable
-decisions.
+Use the installed planning and ticketing skills through
+[AGENTS.md](../../AGENTS.md#agent-skills). When a migration needs a durable
+rollout or rollback record in Git, keep it with the affected contract or ADR.
+GitHub issues and milestones track delivery state.
 
 ## Extending the harness
 

@@ -68,9 +68,9 @@ For unattended M02 crash/restart/wire-ACK qualification, use the focused
 
 This page is the progressive-disclosure entry point for contributors and
 coding agents. It routes readers to canonical sources instead of repeating
-their policy. [CONTRIBUTING.md](../CONTRIBUTING.md) owns workflow, issue shape,
-verification, and completion reporting. [AGENTS.md](../AGENTS.md) is the
-concise tool-facing agreement.
+their policy. [AGENTS.md](../AGENTS.md) points to the installed contributor
+workflow. [CONTRIBUTING.md](../CONTRIBUTING.md) owns repository-specific
+constraints, template contracts, and verification.
 
 Read the rows that match the work. Do not bulk-read every guide or decision.
 Always consult the product and architecture sources when a change affects

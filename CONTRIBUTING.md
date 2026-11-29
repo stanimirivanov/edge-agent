@@ -2,14 +2,12 @@
 
 ## TL;DR
 
-- Deliver one coherent, verified capability per issue and pull request.
-- Proceed on documented, reversible assumptions; request a decision when ambiguity changes behavior, safety, compatibility, data meaning, or external state.
-- Keep deterministic market analysis and policy independent from adapters, infrastructure, and generative models.
-- Preserve service ownership, at-least-once delivery semantics, and the dry-run-only execution boundary.
-- Use an existing issue when supplied. Otherwise implement the smallest coherent scope and include a proposed issue in the completion report.
-- Run the exact repository checks. Report blocked or unavailable checks as **not run**, never as passed.
-- Name milestones `MNN - Outcome`, starting with M01, and identify one milestone in every issue.
-- Include tests, documentation, risk review, assumptions, and verification evidence with implementation.
+- Use the installed `mattpocock/skills` through [AGENTS.md](AGENTS.md) for planning,
+  ticketing, test-driven development, and review.
+- Preserve service ownership, deterministic research, at-least-once delivery,
+  and the dry-run execution boundary.
+- Run the exact repository checks and report unavailable checks as **not run**.
+- Use the checked issue and PR formats and exact milestone titles.
 
 ## Policy language and sources of truth
 
@@ -28,8 +26,8 @@ Lowercase wording is explanatory and does not create hidden policy.
 | Architecture, ownership, and control flow | [System architecture](docs/architecture/system-overview.md) |
 | Direct workspace package and dependency policy | [Workspace dependency rules](docs/architecture/dependency-rules.md) |
 | Deployment profiles and provider capability mapping | [Deployment portability](docs/architecture/deployment-portability.md) |
-| Contributor workflow and completion | This document |
-| Concise contributor and agent entry point | [AGENTS.md](AGENTS.md) |
+| Contributor workflow | [Agent skills](AGENTS.md#agent-skills) |
+| Technical and verification requirements | This document |
 | Engineering and testing practice | [Engineering standards](docs/development/engineering-standards.md) |
 | Harness tiers, sensors, and extension rules | [Coding harness](docs/development/harness.md) |
 | Durable decisions | [Architecture decisions](docs/decisions/README.md) |
@@ -43,20 +41,9 @@ conflicts rather than silently choosing one source.
 
 ## Before starting
 
-A contributor MUST:
-
-- inspect the working tree and preserve unrelated changes;
-- use the [documentation map](docs/README.md) to read the relevant product,
-  architecture, roadmap, standards, and accepted ADRs without bulk-loading
-  unrelated guidance;
-- identify the smallest observable outcome that can be reviewed independently;
-- identify affected public contracts, evidence meaning, security boundaries,
-  provider behavior, documentation, and operations; and
-- select the issue workflow below.
-
-Do not discard, overwrite, reformat, or absorb unrelated work to obtain a clean
-diff. Destructive changes and writes to external systems require explicit
-authorization.
+Use the [documentation map](docs/README.md) for the affected capability.
+Preserve unrelated changes. Destructive changes and writes to external
+systems require explicit authorization.
 
 An ADR is required when a change establishes or revises a durable decision
 about public compatibility, persistence, evidence meaning, security, deployment
@@ -65,34 +52,17 @@ or cross-component behavior.
 
 ## Ambiguity and escalation
 
-Before escalating, inspect relevant code, tests, fixtures, contracts,
-documentation, decisions, and issue history.
-
-A contributor MAY proceed with a documented assumption only when the choice:
-
-- stays inside the stated goal and exclusions;
-- is local, reversible, and inexpensive to change;
-- does not alter public compatibility, persisted meaning, security/privacy,
-  market-data rights, external state, or destructive behavior;
-- does not weaken acceptance criteria or verification; and
-- would not materially change what a reviewer believes they are approving.
-
-The contributor MUST request a decision when missing information can materially
-change behavior, scope, acceptance, safety, compatibility, evidence meaning,
-data loss, authorization, privacy, operational ownership, cost, deployment, or
-external state. State the exact decision, evidence checked, viable options,
-consequences, and safe work that can continue.
+Use the installed skills to resolve scope and identify evidence. Get a
+maintainer decision when an assumption would change public compatibility,
+persisted meaning, security, market-data rights, evidence or acceptance
+criteria, cost, deployment, or external state. Keep unrelated work and
+established verification intact.
 
 ## Issue timing and structure
 
-Issue-first is preferred. Issue-after is the traceability fallback when work is
-requested without an issue.
-
-- When an issue exists, follow its goal, milestone, and acceptance criteria.
-- When no issue exists, implement the smallest coherent scope and include a
-  complete proposed issue in the completion report.
-- Do not create a GitHub issue, milestone, pull request, release, or other
-  external record unless requested or explicitly authorized by the workflow.
+Use the [GitHub tracker conventions](docs/agents/issue-tracker.md) for
+issue preparation and authorized publication. The repository checker enforces
+the implementation issue's authoring contract below.
 
 Milestone titles use `MNN - Short outcome`. Published numbers are immutable and
 must not be reused. Refresh GitHub before allocating a new milestone number.
@@ -132,39 +102,6 @@ The structured capability issue form preserves these fields in this order.
 The bug form separately requires reproducible observed and expected behavior,
 environment evidence, and explicit removal of secrets and licensed data.
 Changes to either form update this policy and the repository sensor together.
-
-## Pull-request-sized work
-
-A pull request MUST:
-
-- solve one problem or deliver one coherent vertical capability;
-- keep the repository buildable and verifiable;
-- include implementation, tests, contracts, documentation, and migrations
-  needed for that capability;
-- provide evidence for success and important rejection/failure behavior; and
-- remain reviewable without an unmerged speculative follow-up.
-
-Split independent behavior, broad cleanup, dependency upgrades, schema
-redesign, unrelated formatting, and separate architectural decisions. Do not
-create empty packages, placeholder ports, generic repositories, or unused
-services solely to mirror a future diagram.
-
-## Development workflow
-
-1. Select the issue workflow and milestone.
-2. Create a focused branch when the surrounding workflow uses branches.
-3. Add or update tests with behavior.
-4. Implement the smallest coherent solution.
-5. Format and run the exact repository checks.
-6. Review the entire diff for secrets, licensed data, generated churn,
-   accidental compatibility changes, and unrelated edits.
-7. Update affected documentation, decisions, operational guidance, and
-   migration notes.
-8. Open a linked pull request only when authorized.
-9. Produce the completion report.
-
-Commit subjects SHOULD be imperative and specific. Generated output is
-reproducible and is committed only when consumers cannot reasonably generate it.
 
 ## Verification and constrained environments
 
@@ -312,35 +249,3 @@ A pull request MUST state:
 - market-data, model-trust, security, migration, rollout, rollback, and
   operational considerations; and
 - known limitations and follow-up work.
-
-## Review checklist
-
-- [ ] The issue belongs to one milestone and follows the required structure.
-- [ ] The change is one coherent capability with explicit exclusions.
-- [ ] Material assumptions and unresolved questions are visible.
-- [ ] Dependencies point inward and infrastructure does not own domain policy.
-- [ ] Workspace packages and direct internal edges match the executable dependency policy.
-- [ ] Public contracts and persisted meaning are compatible or have an approved evolution plan.
-- [ ] Tests cover observable success and important rejection/failure paths.
-- [ ] Time, units, evidence lineage, lifecycle, idempotency, cancellation, and retries are explicit where relevant.
-- [ ] Event consumers tolerate duplicate, delayed, reordered, and poison messages where relevant.
-- [ ] Execution changes preserve dry-run-only capability and prove no live broker path exists.
-- [ ] Untrusted input, secrets, privacy, licensing, and model boundaries were reviewed.
-- [ ] Backtests and simulations protect point-in-time integrity.
-- [ ] Public contracts and non-obvious invariants are documented.
-- [ ] Applicable checks passed; unavailable checks are reported honestly.
-- [ ] No secrets, personal data, licensed datasets, local caches, or unrelated changes are included.
-- [ ] An ADR exists when the decision meets the ADR threshold.
-
-## Completion report
-
-After every completed work item, print:
-
-1. the exact milestone in the form `MNN - Outcome`;
-2. a proposed GitHub issue title;
-3. the complete issue body using the required structure and matching the work performed;
-4. assumptions, unresolved questions, and limitations; and
-5. verification commands and outcomes, explicitly classified as **passed**, **failed**, or **not run**.
-
-The issue-after report is a traceability record; it does not imply that an
-issue, milestone, or pull request was published.
