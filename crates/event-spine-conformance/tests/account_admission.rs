@@ -8,10 +8,64 @@ use std::panic::AssertUnwindSafe;
 
 #[tokio::test]
 #[ignore = "requires isolated EDGEAGENT_POSTGRES_URL"]
+async fn legacy_audit_and_projection_survive_upgrade_with_the_old_writer_fenced()
+-> Result<(), Error> {
+    use edgeagent_audit_projector::account::AccountStore;
+    let mut source = Database::new("cash").await?;
+    let result = AssertUnwindSafe(async {
+        source
+            .spawn(0, "apply", 1, "legacy-upgrade-seed")?
+            .success()
+            .await?;
+        let expected = source.audit_frames().await?;
+        let mut legacy = Database::legacy_from(&mut source).await?;
+        let rehearsal = AssertUnwindSafe(async {
+            assert_eq!(legacy.legacy_audit_frames().await?, expected);
+            let pool = legacy.prepare_projector_before_reports().await?;
+            let store = AccountStore::new(pool, "offline".into(), 10)?;
+            let original = store
+                .apply(&expected[0], expected[1].clone())
+                .await?
+                .checkpoint()?;
+            legacy.prove_legacy_write_allowed().await?;
+            legacy.upgrade_and_fence_legacy_writer().await?;
+            assert_eq!(legacy.legacy_audit_frames().await?, expected);
+            legacy
+                .evaluation_refusal(None, 8, 1, "evaluation_history_missing")
+                .await?;
+            let upgraded = AccountStore::new(
+                legacy.account_projector_pool(false).await?,
+                "offline".into(),
+                10,
+            )?;
+            assert_eq!(
+                upgraded
+                    .read(&expected[0])
+                    .await?
+                    .ok_or("upgraded view missing")?
+                    .checkpoint()?,
+                original
+            );
+            legacy.prove_legacy_write_denied().await?;
+            assert_eq!(legacy.legacy_audit_frames().await?, expected);
+            Ok(())
+        })
+        .catch_unwind()
+        .await;
+        legacy.finish(rehearsal).await
+    })
+    .catch_unwind()
+    .await;
+    source.finish(result).await
+}
+
+#[tokio::test]
+#[ignore = "requires isolated EDGEAGENT_POSTGRES_URL"]
 async fn frozen_evaluation_is_registered_before_execution_and_replays_exact_owner_traces()
 -> Result<(), Error> {
     use edgeagent_audit_domain::evaluation::{EvaluationCase, EvaluationPlan, SensitivityAxis::*};
     use edgeagent_audit_projector::{
+        account::AccountStore,
         error::{Error as EvaluationStoreError, Kind},
         evaluation::EvaluationStore,
     };
@@ -50,7 +104,7 @@ async fn frozen_evaluation_is_registered_before_execution_and_replays_exact_owne
     let mut owners = Vec::new();
     let result = AssertUnwindSafe(async {
         let pool = database.prepare_evaluation_store().await?;
-        let store = EvaluationStore::new(pool, "offline".into())?;
+        let store = EvaluationStore::new(pool.clone(), "offline".into())?;
         let observer = EvaluationStore::new(
             database.account_projector_pool(false).await?,
             "offline".into(),
@@ -120,6 +174,35 @@ async fn frozen_evaluation_is_registered_before_execution_and_replays_exact_owne
         };
         assert_eq!(pending.kind(), Kind::Gap);
         assert!(observer.report(&incomplete).await?.is_none());
+
+        let account = AccountStore::new(pool, "offline".into(), 10)?;
+        let original = account.catch_up(async |after, limit| owners[0].projector_owner_page(after, limit).await).await?.checkpoint()?;
+        database.with_restored_evaluation(&owners, async |pool: sqlx::PgPool, restored: Vec<edgeagent_audit_projector::evaluation::OwnerTrace>| {
+            assert_eq!(restored.len(), traces.len());
+            for (restored, source) in restored.iter().zip(&traces) {
+                assert_eq!(restored.owner_revision, source.owner_revision);
+                assert_eq!(restored.records, source.records);
+            }
+            let store = EvaluationStore::new(pool.clone(), "offline".into())?;
+            let retained = store.report(&plan).await?.ok_or("restored report absent")?;
+            assert_eq!(retained.bytes, report.bytes);
+            assert_eq!(retained.digest, report.digest);
+            assert!(store.registered(&incomplete).await?);
+            assert!(store.report(&incomplete).await?.is_none());
+            assert_eq!(store.retain(&plan, &restored).await?.bytes, report.bytes);
+
+            let baseline = &restored[0].records;
+            let genesis = &baseline[0].0;
+            let account = AccountStore::new(pool.clone(), "offline".into(), 10)?;
+            assert_eq!(account.read(genesis).await?.ok_or("restored checkpoint absent")?.checkpoint()?, original);
+            let empty = AccountStore::new(pool, "rebuild".into(), 10)?;
+            assert!(empty.read(genesis).await?.is_none());
+            for (frame, _) in baseline {
+                empty.apply(genesis, frame.clone()).await?;
+            }
+            assert_eq!(empty.read(genesis).await?.ok_or("rebuilt checkpoint absent")?.checkpoint()?, original);
+            Ok(())
+        }).await?;
         Ok(())
     })
     .catch_unwind()

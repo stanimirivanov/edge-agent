@@ -125,6 +125,14 @@ with the existing grant boundary. Rollback can leave the columns in place. If an
 older writer commits audit-only rows, the resulting history is ineligible for
 evaluation. This export stays inside the account owner boundary.
 
+The compatibility proof loads legacy V1 rows before owner migration 0005 and
+persists a projection before projector migration 0004. The migrations preserve
+the audit-only export and the checkpoint. Older rows remain ineligible for
+evaluation. The rehearsal keeps read grants for the legacy role and revokes its
+audit `INSERT` grant at cutover. PostgreSQL then refuses the old write shape.
+Keep the additive schema and preserved records when rolling readers back. This
+proof exercises the legacy SQL shape and V1 export with synthetic credentials.
+
 ## Verification
 
 `cargo xtask verify` includes protected `account-audit-contracts` discovery and
