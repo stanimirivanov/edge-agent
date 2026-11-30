@@ -6,6 +6,7 @@ use std::error::Error;
 use std::fmt::{Display, Formatter};
 
 pub mod audit;
+pub mod browser_outcome_authorization;
 pub mod evidence;
 pub mod execution;
 pub mod explanation;
