@@ -4,6 +4,7 @@ pub mod account;
 mod account_socket;
 pub mod error;
 pub mod evaluation;
+mod evaluation_socket;
 mod explanation_authority;
 pub mod http;
 pub mod runtime;

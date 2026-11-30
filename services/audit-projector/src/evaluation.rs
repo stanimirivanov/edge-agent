@@ -2,6 +2,7 @@
 use crate::error::{Error, Kind};
 use edgeagent_audit_domain::evaluation::{EvaluationPlan, EvaluationSample, EvaluationTrace};
 use edgeagent_contracts::audit::AccountAuditFrame;
+use serde::Deserialize;
 use sqlx::PgPool;
 
 /// One complete authenticated owner trace, in revision order.
@@ -18,6 +19,25 @@ pub struct RetainedReport {
     pub bytes: Vec<u8>,
     /// SHA-256 of the canonical bytes.
     pub digest: [u8; 32],
+}
+
+/// Result of a digest lookup inside one verified caller scope.
+pub enum ReportLookup {
+    /// The scoped plan was never found.
+    Unknown,
+    /// The plan is retained and its report is pending or unavailable for reconciliation.
+    Incomplete,
+    /// The exact retained report has a verified digest and plan binding.
+    Complete(RetainedReport),
+}
+
+#[derive(Deserialize)]
+struct ReportIdentity<'a> {
+    version: &'a str,
+    plan: &'a str,
+    paths_per_case: u64,
+    uncertainty: &'a str,
+    cases: Vec<serde::de::IgnoredAny>,
 }
 
 /// Internal evaluation retention bound to one verified caller scope.
@@ -134,20 +154,58 @@ impl EvaluationStore {
         if !self.registered(plan).await? {
             return Ok(None);
         }
-        let row = sqlx::query!(
-            "SELECT report, report_digest FROM edgeagent_evaluation_reports WHERE caller_scope=$1 AND plan_digest=$2",
-            self.scope,
-            &plan.digest().bytes()[..],
-        ).fetch_optional(&self.pool).await?;
-        row.map(|row| {
-            Ok(RetainedReport {
-                bytes: row.report,
-                digest: row
-                    .report_digest
-                    .try_into()
-                    .map_err(|_| Error::new(Kind::Corrupt))?,
-            })
-        })
-        .transpose()
+        match self.report_by_digest(plan.digest().bytes()).await? {
+            ReportLookup::Complete(report) => Ok(Some(report)),
+            ReportLookup::Unknown | ReportLookup::Incomplete => Ok(None),
+        }
     }
+
+    /// Look up one plan digest using the configured scope and a single database snapshot.
+    /// Refuses corrupt, foreign-bound or unsupported retained results.
+    pub async fn report_by_digest(&self, digest: [u8; 32]) -> Result<ReportLookup, Error> {
+        let row = sqlx::query!(
+            r#"SELECT r.report AS "report?", r.report_digest AS "report_digest?",
+                      p.plan_digest = sha256(p.plan) AS "plan_intact!",
+                      r.report_digest = sha256(r.report) AS "report_intact?"
+               FROM edgeagent_evaluation_plans p
+               LEFT JOIN edgeagent_evaluation_reports r USING (caller_scope, plan_digest)
+               WHERE p.caller_scope=$1 AND p.plan_digest=$2"#,
+            self.scope,
+            &digest[..],
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else {
+            return Ok(ReportLookup::Unknown);
+        };
+        if !row.plan_intact {
+            return Err(Error::new(Kind::Corrupt));
+        }
+        match (row.report, row.report_digest, row.report_intact) {
+            (None, None, None) => Ok(ReportLookup::Incomplete),
+            (Some(bytes), Some(report_digest), Some(true))
+                if (1..=65_536).contains(&bytes.len()) =>
+            {
+                let identity: ReportIdentity<'_> = serde_json::from_slice(&bytes)
+                    .map_err(|error| Error::caused(Kind::Corrupt, error))?;
+                if identity.version != "edgeagent.frozen-evaluation.v1"
+                    || identity.plan != hex(digest)
+                    || !(4..=16).contains(&identity.cases.len())
+                    || identity.paths_per_case != 1
+                    || identity.uncertainty != "not_estimated_single_synthetic_path"
+                {
+                    return Err(Error::new(Kind::Corrupt));
+                }
+                let digest = report_digest
+                    .try_into()
+                    .map_err(|_| Error::new(Kind::Corrupt))?;
+                Ok(ReportLookup::Complete(RetainedReport { bytes, digest }))
+            }
+            _ => Err(Error::new(Kind::Corrupt)),
+        }
+    }
+}
+
+pub(crate) fn hex(digest: [u8; 32]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }

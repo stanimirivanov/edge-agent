@@ -84,7 +84,7 @@ report. Keep the original traces in owner storage.
 A completed registration returns its retained report on retry. An incomplete
 registration requires reconciliation of the original owner traces through
 `retain`. It cannot dispatch again. The records survive read-model rebuilds
-and are part of backup and rollback planning. No external endpoint is added.
+and are part of backup and rollback planning.
 
 Each result includes profile and full trace hashes, transition count (excluding
 genesis), order identities, filled shares and contracts separately, cumulative
@@ -102,6 +102,40 @@ return, calibration or regime claim is fabricated. Independent empirical paths,
 qualified marks, chronological population coverage, sensitivity beyond fees /
 virtual delays / participation (spread, queue/slippage), public storage/export,
 performance and deployed restore qualification remain follow-through.
+
+## Operator report reads
+
+Start `edgeagent-audit-projector serve-evaluation-reports` with the existing
+`EDGEAGENT_POSTGRES_URL`, `EDGEAGENT_PROJECTOR_SCHEMA` and
+`EDGEAGENT_PROJECTOR_SCOPE` settings. Apply projector migration 0004 and
+provision a dedicated read-only login with schema usage and SELECT on
+`edgeagent_evaluation_plans` and `edgeagent_evaluation_reports`.
+Set `EDGEAGENT_PROJECTOR_EVALUATION_SOCKET` to an absolute path in a
+[protected local socket directory](account-audit.md#local-account-history-socket).
+Set `EDGEAGENT_PROJECTOR_EVALUATION_OPERATOR_UID` to the dedicated operator's
+numeric UID as reported to the server. See
+[ADR-0135](../decisions/0135-serve-scoped-evaluation-reports-to-local-operators.md).
+
+Send one JSON request of at most 512 bytes and shut down the write half.
+The scope is the configured caller scope and the plan digest is 64 lowercase
+hex characters. The connection has a ten-second deadline.
+
+```json
+{"version":1,"scope":"offline","plan_digest":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+```
+
+Read to EOF. The first line is a JSON header containing `version: 1` and
+`status`. A `complete` header includes `report_digest` (SHA-256, lowercase hex)
+and `evidence: "single_synthetic_path"`. All bytes after the first newline
+are the original canonical report, bounded to 64 KiB. Compare their SHA-256
+to the header and treat a truncated body or missing delimiter as a failed read.
+
+The other statuses contain only the header. `unknown` means no plan in this
+scope. `incomplete` means the plan is registered and a report has yet to be
+retained. `denied` means a UID or scope mismatch. `invalid_request` covers
+malformed or unsupported input. `unavailable` covers a storage failure or
+invalid retained evidence. Operator access carries the original evaluation
+limitations and confers no authority to publish a performance claim.
 
 ## Verification
 

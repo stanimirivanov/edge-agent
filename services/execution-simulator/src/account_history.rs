@@ -11,8 +11,7 @@ use std::{
     env,
     fs::{self, File},
     io::Read as _,
-    os::unix::fs::{MetadataExt as _, PermissionsExt as _},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::ExitCode,
     time::Duration,
 };
@@ -131,7 +130,9 @@ async fn serve() -> Result<(), &'static str> {
         .connect_with(options)
         .await
         .map_err(|_| "owner database unavailable")?;
-    let listener = bind(&path).map_err(|_| "socket bind failed")?;
+    let listener = edgeagent_service_runtime::local_socket::bind(&path)
+        .and_then(UnixListener::from_std)
+        .map_err(|_| "socket bind failed")?;
     loop {
         let (mut stream, _) = listener
             .accept()
@@ -139,27 +140,6 @@ async fn serve() -> Result<(), &'static str> {
             .map_err(|_| "socket accept failed")?;
         let _ = timeout(DEADLINE, respond(&mut stream, uid, &history, &pool)).await;
     }
-}
-
-fn bind(path: &Path) -> std::io::Result<UnixListener> {
-    let parent = path
-        .parent()
-        .filter(|_| path.is_absolute())
-        .ok_or_else(|| std::io::Error::other("absolute socket path required"))?;
-    let metadata = fs::symlink_metadata(parent)?;
-    // Keep pathname control with the service operator. Peer identity is checked
-    // separately even if the socket itself is accessible to other local users.
-    if !metadata.is_dir() || metadata.mode() & 0o022 != 0 {
-        return Err(std::io::Error::other(
-            "socket parent must be a protected directory",
-        ));
-    }
-    let listener = UnixListener::bind(path)?;
-    if let Err(error) = fs::set_permissions(path, fs::Permissions::from_mode(0o660)) {
-        let _ = fs::remove_file(path);
-        return Err(error);
-    }
-    Ok(listener)
 }
 
 async fn respond(

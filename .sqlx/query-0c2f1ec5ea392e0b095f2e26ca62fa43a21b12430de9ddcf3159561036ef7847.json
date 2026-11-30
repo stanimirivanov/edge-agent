@@ -1,0 +1,55 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.report AS \"report?\", r.report_digest AS \"report_digest?\",\n                      p.plan_digest = sha256(p.plan) AS \"plan_intact!\",\n                      r.report_digest = sha256(r.report) AS \"report_intact?\"\n               FROM edgeagent_evaluation_plans p\n               LEFT JOIN edgeagent_evaluation_reports r USING (caller_scope, plan_digest)\n               WHERE p.caller_scope=$1 AND p.plan_digest=$2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "report?",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "edgeagent_evaluation_reports",
+            "name": "report"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "report_digest?",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "edgeagent_evaluation_reports",
+            "name": "report_digest"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "plan_intact!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "report_intact?",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "0c2f1ec5ea392e0b095f2e26ca62fa43a21b12430de9ddcf3159561036ef7847"
+}

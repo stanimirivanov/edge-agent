@@ -7,6 +7,8 @@ use std::env;
 use std::ffi::OsString;
 use std::process::ExitCode;
 
+pub mod local_socket;
+
 const USAGE: &str = "Usage: <service> [describe|self-check|version|help]";
 
 /// Run the common bootstrap command surface for a service.
