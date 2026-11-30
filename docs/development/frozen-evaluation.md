@@ -162,3 +162,10 @@ and projector grants. Verify every owner revision and checkpoint, the completed
 report and its digest, the incomplete registration, and a clean rebuild of the
 account projection. This covers a coordinated logical restore of the synthetic
 records. Point-in-time and deployed profile recovery require separate proofs.
+
+Before taking the archive, the same proof reads the retained report through the
+actual current projector executable, rehearses the
+[mixed-version reader matrix](account-audit.md#mixed-version-upgrade-and-rollback)
+against the upgraded database, and restarts the current report socket. Its
+exact report bytes and digest survive both the executable rollback and the
+subsequent logical restore.

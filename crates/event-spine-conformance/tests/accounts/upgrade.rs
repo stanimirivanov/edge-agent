@@ -1,4 +1,4 @@
-//! Compatibility rehearsal using private synthetic schemas and legacy SQL shapes.
+//! Compatibility rehearsal using private synthetic schemas and pinned historical binaries.
 use super::*;
 use edgeagent_audit_projector::evaluation::OwnerTrace;
 use edgeagent_audit_projector::store::MIGRATIONS;
@@ -44,24 +44,44 @@ impl Database {
         }).await
     }
 
-    pub async fn legacy_from(source: &mut Self) -> Result<Self, Error> {
+    pub async fn new_legacy() -> Result<Self, Error> {
         let owner_v1 = edgeagent_simulation_postgres::MIGRATION_SQL
             .strip_suffix(OWNER_TRACE_MIGRATION)
             .ok_or("owner trace migration is no longer the final fixture migration")?;
-        let frames = source.audit_frames().await?;
-        let (revision, input, risk, run) = source.checkpoints().await?;
-        let mut legacy = Self::new_with_schema(&source.case, owner_v1).await?;
-        let result = async {
-            legacy.restore_audit_history(&frames).await?;
-            sqlx::query("UPDATE simulation_account SET revision=$1,input_revision=$2,risk_checkpoint=$3,run_checkpoint=$4")
-                .bind(revision).bind(input).bind(risk).bind(run).execute(&mut legacy.connection).await?;
-            Ok::<_, Error>(())
-        }.await;
-        if let Err(error) = result {
-            let _ = legacy.cleanup().await;
-            return Err(error);
-        }
-        Ok(legacy)
+        Self::new_with_schema("cash", owner_v1).await
+    }
+
+    pub fn spawn_legacy(&mut self, index: usize, id: &str) -> Result<Worker, Error> {
+        let binary = std::env::var_os("EDGEAGENT_LEGACY_ACCOUNT_WORKER").ok_or(
+            "run the protected account-admission-processes gate to build the legacy writer",
+        )?;
+        self.command(&binary, index, "apply", 1, id, Some(self.role.clone()))
+    }
+
+    pub async fn spawn_successor(&mut self, index: usize, id: &str) -> Result<Worker, Error> {
+        let role = format!("{}_successor", self.role);
+        ddl(
+            &mut self.connection,
+            format!("CREATE ROLE {role} LOGIN PASSWORD 'p08-public-fixture-only'"),
+        )
+        .await?;
+        self.successor_role = Some(role.clone());
+        ddl(
+            &mut self.connection,
+            format!(
+                "GRANT {} TO {role}; GRANT INSERT ON simulation_account_audit TO {role}",
+                self.role
+            ),
+        )
+        .await?;
+        self.command(
+            env!("CARGO_BIN_EXE_account-worker").as_ref(),
+            index,
+            "apply",
+            1,
+            id,
+            Some(role),
+        )
     }
 
     pub async fn prepare_projector_before_reports(&mut self) -> Result<sqlx::PgPool, Error> {
@@ -80,6 +100,10 @@ impl Database {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        self.apply_report_migration().await
+    }
+
+    pub(super) async fn apply_report_migration(&self) -> Result<(), Error> {
         let options: PgConnectOptions = self.url.parse()?;
         let schema = self.projector_schema(false);
         let mut projector =
