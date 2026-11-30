@@ -863,6 +863,22 @@ pub(super) fn checks() -> Vec<Check> {
             "Bounded local HTTP validation, caller binding and acknowledgement timing; no database required.",
         ),
         check(
+            "browser-research-contracts",
+            "T2",
+            &["verify", "test"],
+            Cargo,
+            &[
+                "test",
+                "--locked",
+                "-p",
+                "edgeagent-event-spine-conformance",
+                "--test",
+                "browser_research_contract",
+                "--",
+            ],
+            "Published browser Research schema digest, scoped read and allowlisted responses; no runtime activation.",
+        ),
+        check(
             "gateway-query-contracts",
             "T2",
             &["verify", "test"],
@@ -1222,6 +1238,20 @@ pub(super) fn checks() -> Vec<Check> {
     ));
     for entry in &mut checks {
         match entry.id {
+            "browser-research-contracts" => {
+                let mut args = entry.command.args.clone();
+                args.push("--list");
+                entry.discovery = Some(Discovery {
+                    args,
+                    expected: vec![
+                        "browser_research_publication_binds_exact_bytes_to_one_read_operation",
+                        "browser_closed_outcome_contains_only_lifecycle_metadata",
+                        "browser_projection_observations_and_access_failures_are_distinct",
+                        "browser_read_shapes_reject_private_fields_and_unsafe_values",
+                    ],
+                    ignored: false,
+                });
+            }
             "stream-supervision-contracts" => {
                 let mut args = entry.command.args.clone();
                 args.push("--list");

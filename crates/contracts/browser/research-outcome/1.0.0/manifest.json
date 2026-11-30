@@ -1,0 +1,6 @@
+{
+  "contract": "edgeagent.gateway.browser.research-outcome",
+  "version": "1.0.0",
+  "schema": "openapi.json",
+  "sha256": "834a3eb812d0f631b9a8503a27d34f7268d06e83fd2f6b070adcbd1f61c514f0"
+}
