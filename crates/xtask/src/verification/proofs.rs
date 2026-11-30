@@ -133,6 +133,7 @@ const ACCOUNT_HISTORY: Target = Target {
 };
 const ACCOUNT_ADMISSION_DEPENDENCIES: &[Requirement] = &[
     Requirement::Environment("EDGEAGENT_POSTGRES_URL"),
+    Requirement::Executable("git"),
     Requirement::Executable("docker"),
 ];
 const EVENT_SPINE: &[Requirement] = &[
@@ -816,6 +817,7 @@ pub(super) fn process_wrapper(id: &str) -> Option<&'static str> {
             Some("scripts/verify_research_processes.py")
         }
         "account-history-processes" => Some("scripts/verify_account_history_processes.py"),
+        "account-admission-processes" => Some("scripts/verify_account_compatibility.py"),
         _ => None,
     }
 }
@@ -1163,6 +1165,7 @@ mod tests {
             check.prerequisites,
             [
                 Requirement::Environment("EDGEAGENT_POSTGRES_URL"),
+                Requirement::Executable("git"),
                 Requirement::Executable("docker")
             ]
         ));

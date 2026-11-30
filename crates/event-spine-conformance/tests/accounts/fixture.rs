@@ -7,6 +7,7 @@ use edgeagent_outbox_postgres::PostgresOutbox;
 use futures_util::FutureExt;
 use sqlx::{Connection, Executor, PgConnection, Row, postgres::PgConnectOptions};
 use std::{
+    ffi::OsStr,
     process::Stdio,
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
@@ -17,6 +18,8 @@ use tokio::{
 };
 #[path = "upgrade.rs"]
 mod upgrade;
+#[path = "versions.rs"]
+mod versions;
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 static NEXT: AtomicU64 = AtomicU64::new(1);
 pub struct Database {
@@ -27,6 +30,7 @@ pub struct Database {
     case: String,
     next: u64,
     projector_schemas: Vec<String>,
+    successor_role: Option<String>,
 }
 pub struct Worker {
     pub application: String,
@@ -64,6 +68,7 @@ impl Database {
             case: case.into(),
             next: 0,
             projector_schemas: Vec::new(),
+            successor_role: None,
         };
         let setup = database.initialize(migrations).await;
         if let Err(error) = setup {
@@ -84,7 +89,14 @@ impl Database {
         sqlx::raw_sql(migrations)
             .execute(&mut self.connection)
             .await?;
-        let mut initializer = self.command(0, "initialize", 1, "initialize", false)?;
+        let mut initializer = self.command(
+            env!("CARGO_BIN_EXE_account-worker").as_ref(),
+            0,
+            "initialize",
+            1,
+            "initialize",
+            None,
+        )?;
         initializer.success().await?;
         // Runtime cannot create schema, provision grants, edit quotes or mint cash.
         ddl(
@@ -193,15 +205,16 @@ impl Database {
     }
     fn command(
         &mut self,
+        binary: &OsStr,
         index: usize,
         mode: &str,
         principal: u128,
         id: &str,
-        runtime: bool,
+        role: Option<String>,
     ) -> Result<Worker, Error> {
         self.next += 1;
         let application = format!("{}_{}", self.schema, self.next);
-        let mut command = Command::new(env!("CARGO_BIN_EXE_account-worker"));
+        let mut command = Command::new(binary);
         command
             .args([&self.case, &index.to_string(), mode, &principal.to_string()])
             .env("EDGEAGENT_POSTGRES_URL", &self.url)
@@ -212,8 +225,8 @@ impl Database {
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .kill_on_drop(true);
-        if runtime {
-            command.env("P08_ROLE", &self.role);
+        if let Some(role) = role {
+            command.env("P08_ROLE", role);
         }
         let mut child = command.spawn()?;
         let input = child.stdin.take();
@@ -232,7 +245,14 @@ impl Database {
         principal: u128,
         id: &str,
     ) -> Result<Worker, Error> {
-        self.command(index, mode, principal, id, true)
+        self.command(
+            env!("CARGO_BIN_EXE_account-worker").as_ref(),
+            index,
+            mode,
+            principal,
+            id,
+            Some(self.role.clone()),
+        )
     }
     pub fn spawn_conflict(&mut self, index: usize) -> Result<Worker, Error> {
         // This setting belongs to this child only; no process-global env mutation.
@@ -352,7 +372,7 @@ impl Database {
         collect_audit(&mut self.connection, &self.case).await
     }
     fn projector_schema(&self, rebuild: bool) -> String {
-        format!("{}_projector_{}", self.schema, u8::from(rebuild))
+        format!("projector_{}_{}", self.schema, u8::from(rebuild))
     }
 
     pub async fn prepare_account_projector(
@@ -412,7 +432,8 @@ impl Database {
     }
 
     pub async fn prepare_evaluation_store(&mut self) -> Result<sqlx::PgPool, Error> {
-        let pool = self.prepare_account_projector(false).await?;
+        let pool = self.prepare_projector_before_reports().await?;
+        self.apply_report_migration().await?;
         let schema = self.projector_schema(false);
         ddl(&mut self.connection, format!("GRANT SELECT,INSERT ON {schema}.edgeagent_evaluation_plans,{schema}.edgeagent_evaluation_reports TO {schema}_reader")).await?;
         Ok(pool)
@@ -818,6 +839,9 @@ impl Database {
             format!("DROP SCHEMA IF EXISTS {} CASCADE", self.schema),
         )
         .await?;
+        if let Some(role) = &self.successor_role {
+            ddl(&mut self.connection, format!("DROP ROLE IF EXISTS {role}")).await?;
+        }
         ddl(
             &mut self.connection,
             format!("DROP ROLE IF EXISTS {}", self.role),

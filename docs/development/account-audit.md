@@ -125,13 +125,32 @@ with the existing grant boundary. Rollback can leave the columns in place. If an
 older writer commits audit-only rows, the resulting history is ineligible for
 evaluation. This export stays inside the account owner boundary.
 
-The compatibility proof loads legacy V1 rows before owner migration 0005 and
-persists a projection before projector migration 0004. The migrations preserve
-the audit-only export and the checkpoint. Older rows remain ineligible for
-evaluation. The rehearsal keeps read grants for the legacy role and revokes its
-audit `INSERT` grant at cutover. PostgreSQL then refuses the old write shape.
-Keep the additive schema and preserved records when rolling readers back. This
-proof exercises the legacy SQL shape and V1 export with synthetic credentials.
+## Mixed-version upgrade and rollback
+
+The compatibility gate builds the actual private `account-worker` from
+`63b34f508a266ac7027d637fe64dfc41455ffc7d`, the last commit before owner trace
+migration 0005. It builds Execution Simulator and Audit Projector from
+`dbb8741c08193462c96be839cf0aeeec0eb389fd`, the last commit before the report
+socket, alongside both current executables. Use a full checkout so the harness
+can archive the pinned ancestors and build with their lockfiles.
+
+| Phase | Qualified behavior on synthetic state |
+|---|---|
+| Before cutover | The historical worker commits audit-only history. The projector retains its checkpoint before migration 0004. |
+| Additive upgrade and writer fence | Owner migration 0005 and projector migration 0004 preserve the old history and projection. The old worker retains read grants and its fresh write is refused. The current worker uses a separate append grant and commits the next revision with a same-commit continuation. |
+| Mixed-version account reads | Each combination of previous and current simulator and projector reads the upgraded state. Fresh rebuilds match the retained checkpoint byte for byte. |
+| Reader rollback | The previous projector resumes the existing checkpoint with the current owner. Resume the report socket with the current projector and read the same report bytes and digest. |
+
+Keep the additive schema applied during reader rollback. The previous projector
+supports account catch-up and predates the report socket. Keep report records in
+the upgraded database while switching binaries. Consider retiring an old
+writer's access only after all authorized writers have moved to the new
+revision and rollback no longer requires that writer. Legacy audit records
+remain readable while retained. Their absent run continuations stay absent.
+
+The gate qualifies these source-pinned binaries against disposable PostgreSQL.
+Deployed rollout, signed image identity and point-in-time recovery have
+separate qualification boundaries.
 
 ## Local account history socket
 

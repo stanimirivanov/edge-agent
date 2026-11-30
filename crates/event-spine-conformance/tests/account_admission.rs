@@ -11,52 +11,59 @@ use std::panic::AssertUnwindSafe;
 async fn legacy_audit_and_projection_survive_upgrade_with_the_old_writer_fenced()
 -> Result<(), Error> {
     use edgeagent_audit_projector::account::AccountStore;
-    let mut source = Database::new("cash").await?;
+    let mut legacy = Database::new_legacy().await?;
     let result = AssertUnwindSafe(async {
-        source
-            .spawn(0, "apply", 1, "legacy-upgrade-seed")?
+        legacy
+            .spawn_legacy(0, "legacy-upgrade-seed")?
             .success()
             .await?;
-        let expected = source.audit_frames().await?;
-        let mut legacy = Database::legacy_from(&mut source).await?;
-        let rehearsal = AssertUnwindSafe(async {
-            assert_eq!(legacy.legacy_audit_frames().await?, expected);
-            let pool = legacy.prepare_projector_before_reports().await?;
-            let store = AccountStore::new(pool, "offline".into(), 10)?;
-            let original = store
-                .apply(&expected[0], expected[1].clone())
+        let expected = legacy.legacy_audit_frames().await?;
+        assert_eq!(expected.len(), 2);
+        let pool = legacy.prepare_projector_before_reports().await?;
+        let store = AccountStore::new(pool, "offline".into(), 10)?;
+        let original = store
+            .apply(&expected[0], expected[1].clone())
+            .await?
+            .checkpoint()?;
+
+        legacy.prove_legacy_write_allowed().await?;
+        legacy.upgrade_and_fence_legacy_writer().await?;
+        legacy
+            .spawn_legacy(1, "legacy-fenced")?
+            .failure("admission_storage")
+            .await?;
+        legacy.prove_legacy_write_denied().await?;
+        assert_eq!(legacy.legacy_audit_frames().await?, expected);
+        legacy
+            .evaluation_refusal(None, 8, 1, "evaluation_history_missing")
+            .await?;
+        let upgraded = AccountStore::new(
+            legacy.account_projector_pool(false).await?,
+            "offline".into(),
+            10,
+        )?;
+        assert_eq!(
+            upgraded
+                .read(&expected[0])
                 .await?
-                .checkpoint()?;
-            legacy.prove_legacy_write_allowed().await?;
-            legacy.upgrade_and_fence_legacy_writer().await?;
-            assert_eq!(legacy.legacy_audit_frames().await?, expected);
-            legacy
-                .evaluation_refusal(None, 8, 1, "evaluation_history_missing")
-                .await?;
-            let upgraded = AccountStore::new(
-                legacy.account_projector_pool(false).await?,
-                "offline".into(),
-                10,
-            )?;
-            assert_eq!(
-                upgraded
-                    .read(&expected[0])
-                    .await?
-                    .ok_or("upgraded view missing")?
-                    .checkpoint()?,
-                original
-            );
-            legacy.prove_legacy_write_denied().await?;
-            assert_eq!(legacy.legacy_audit_frames().await?, expected);
-            Ok(())
-        })
-        .catch_unwind()
-        .await;
-        legacy.finish(rehearsal).await
+                .ok_or("upgraded view missing")?
+                .checkpoint()?,
+            original
+        );
+        legacy
+            .spawn_successor(1, "current-after-cutover")
+            .await?
+            .success()
+            .await?;
+        let trace = legacy.evaluation_page(Some(1), 1, 1).await?;
+        assert_eq!(trace.owner_revision, 2);
+        assert_eq!(trace.samples[0].frame.state().revision, 2);
+        assert_eq!(legacy.legacy_audit_frames().await?[..2], expected);
+        Ok(())
     })
     .catch_unwind()
     .await;
-    source.finish(result).await
+    legacy.finish(result).await
 }
 
 #[tokio::test]
@@ -175,8 +182,12 @@ async fn frozen_evaluation_is_registered_before_execution_and_replays_exact_owne
         assert_eq!(pending.kind(), Kind::Gap);
         assert!(observer.report(&incomplete).await?.is_none());
 
-        let account = AccountStore::new(pool, "offline".into(), 10)?;
+        let account = AccountStore::new(pool, "offline".into(), 8193)?;
         let original = account.catch_up(async |after, limit| owners[0].projector_owner_page(after, limit).await).await?.checkpoint()?;
+        database.prove_reader_rollback(&mut owners[0], plan.digest().bytes(), &report, &original).await?;
+        assert_eq!(account.read(&traces[0].records[0].0).await?
+            .ok_or("checkpoint lost during reader rollback")?.checkpoint()?, original);
+        assert_eq!(observer.report(&plan).await?.ok_or("report lost during reader rollback")?.bytes, report.bytes);
         database.with_restored_evaluation(&owners, async |pool: sqlx::PgPool, restored: Vec<edgeagent_audit_projector::evaluation::OwnerTrace>| {
             assert_eq!(restored.len(), traces.len());
             for (restored, source) in restored.iter().zip(&traces) {
@@ -193,9 +204,9 @@ async fn frozen_evaluation_is_registered_before_execution_and_replays_exact_owne
 
             let baseline = &restored[0].records;
             let genesis = &baseline[0].0;
-            let account = AccountStore::new(pool.clone(), "offline".into(), 10)?;
+            let account = AccountStore::new(pool.clone(), "offline".into(), 8193)?;
             assert_eq!(account.read(genesis).await?.ok_or("restored checkpoint absent")?.checkpoint()?, original);
-            let empty = AccountStore::new(pool, "rebuild".into(), 10)?;
+            let empty = AccountStore::new(pool, "rebuild".into(), 8193)?;
             assert!(empty.read(genesis).await?.is_none());
             for (frame, _) in baseline {
                 empty.apply(genesis, frame.clone()).await?;

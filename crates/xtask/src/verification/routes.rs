@@ -127,6 +127,14 @@ const ROUTES: &[Route] = &[
         checks: &["harness-tests", "explanation-performance-probe"],
     },
     Route {
+        matcher: Matcher::Exact("scripts/verify_account_compatibility.py"),
+        guides: &[
+            "docs/development/account-audit.md",
+            "docs/development/frozen-evaluation.md",
+        ],
+        checks: &["account-admission-processes"],
+    },
+    Route {
         matcher: Matcher::Exact("scripts/verify_account_history_processes.py"),
         guides: &["docs/development/account-audit.md"],
         checks: &["account-history-processes"],

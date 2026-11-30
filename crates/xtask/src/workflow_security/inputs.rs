@@ -21,7 +21,10 @@ pub(super) fn check(
     use Value::{Boolean as B, Integer as I, Text as T};
     let expected: &[(&str, Value)] = match action {
         None => &[],
-        Some("actions/checkout") if name == "repository-quality.yml" && job == "security" => {
+        Some("actions/checkout")
+            if name == "repository-quality.yml"
+                && matches!(job, "security" | "local-platform-smoke") =>
+        {
             &[("persist-credentials", B(false)), ("fetch-depth", I(0))]
         }
         Some("actions/checkout") if name == "repository-quality.yml" && job == "supply-chain" => {
