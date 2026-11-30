@@ -170,6 +170,7 @@ const PROJECTOR_POSTGRES: Target = Target {
     package: "edgeagent-audit-projector",
     name: "persistence",
     identities: &[
+        "evaluation_reports::operator_reads_exact_report_by_scoped_plan_digest",
         "pending_duplicate_restart_and_exact_queries_preserve_one_checkpoint",
         "statement_commit_and_worker_death_rollback_checkpoint_inbox_and_progress",
         "conflicting_owner_data_stays_gapped_and_corrupt_or_unavailable_views_fail_closed",
@@ -1232,8 +1233,8 @@ mod tests {
         }
         let inventory = ignored_inventory();
         // Includes the owner and projector upgrade proof.
-        assert_eq!(inventory.len(), 193);
-        assert_eq!(inventory.iter().collect::<BTreeSet<_>>().len(), 193);
+        assert_eq!(inventory.len(), 194);
+        assert_eq!(inventory.iter().collect::<BTreeSet<_>>().len(), 194);
         let expected = inventory
             .into_iter()
             .filter(|identity| *identity != "messaging::tests::payload_decode_throughput_probe")

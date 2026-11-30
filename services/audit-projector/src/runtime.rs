@@ -61,6 +61,7 @@ pub fn run(args: &[String]) -> Result {
                 | "offline-once"
                 | "offline-worker"
                 | "offline-account-catch-up"
+                | "serve-evaluation-reports"
         )
     {
         return Err("invalid projector mode".into());
@@ -106,6 +107,11 @@ async fn execute(mode: &str) -> Result {
         None
     };
     let options: sqlx::postgres::PgConnectOptions = database.parse()?;
+    let options = if mode == "serve-evaluation-reports" {
+        options.options([("default_transaction_read_only", "on")])
+    } else {
+        options
+    };
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(8)
         .acquire_timeout(Duration::from_secs(5))
@@ -115,6 +121,12 @@ async fn execute(mode: &str) -> Result {
             ("lock_timeout", "5000"),
         ]))
         .await?;
+    if mode == "serve-evaluation-reports" {
+        let path = required("EDGEAGENT_PROJECTOR_EVALUATION_SOCKET")?;
+        let uid = required("EDGEAGENT_PROJECTOR_EVALUATION_OPERATOR_UID")?.parse()?;
+        crate::evaluation_socket::serve(pool, scope, path.as_ref(), uid, stop()).await?;
+        return Ok(());
+    }
     if mode == "offline-account-catch-up" {
         let mut owner = crate::account_socket::Owner::new(
             required("EDGEAGENT_PROJECTOR_ACCOUNT_SOCKET")?.into(),

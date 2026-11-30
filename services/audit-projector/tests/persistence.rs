@@ -5,6 +5,8 @@
 )]
 #[path = "support/database.rs"]
 mod database;
+#[path = "persistence/evaluation_reports.rs"]
+mod evaluation_reports;
 #[allow(dead_code)]
 mod support;
 use database::Database;

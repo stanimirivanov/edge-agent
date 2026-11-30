@@ -246,3 +246,4 @@ How will the assumptions and consequences be verified?
 | [ADR-0132](0132-retain-frozen-evaluation-plans-and-reports.md) | Accepted | Retain frozen evaluation plans and reports. |
 | [ADR-0133](0133-authorize-local-account-history-by-peer-uid.md) | Accepted | Authorize local account history by peer UID. |
 | [ADR-0134](0134-rebuild-account-views-through-the-owner-socket.md) | Accepted | Rebuild account views through the owner socket. |
+| [ADR-0135](0135-serve-scoped-evaluation-reports-to-local-operators.md) | Accepted | Serve scoped evaluation reports to local operators. |

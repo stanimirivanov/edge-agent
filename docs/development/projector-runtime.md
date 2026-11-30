@@ -41,6 +41,10 @@ For Simulation account views, use the separate
 [account catch-up and rebuild command](account-audit.md#projector-catch-up-and-rebuild)
 with projector migration 0003 and a local owner socket.
 
+For retained evaluations, use the separate
+[operator report socket](frozen-evaluation.md#operator-report-reads) with
+projector migration 0004 and a dedicated read-only login.
+
 ## Atomic projection and unresolved input
 
 The [store](../../services/audit-projector/src/store.rs) validates existing Research

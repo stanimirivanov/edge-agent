@@ -21,7 +21,7 @@ struct PublishedIdentity {
     title: &'static str,
 }
 
-const PUBLISHED_ADRS: [PublishedIdentity; 134] = [
+const PUBLISHED_ADRS: [PublishedIdentity; 135] = [
     PublishedIdentity {
         number: 1,
         path: "docs/decisions/0001-use-a-rust-workspace-with-multiple-deployables.md",
@@ -691,6 +691,11 @@ const PUBLISHED_ADRS: [PublishedIdentity; 134] = [
         number: 134,
         path: "docs/decisions/0134-rebuild-account-views-through-the-owner-socket.md",
         title: "Rebuild account views through the owner socket",
+    },
+    PublishedIdentity {
+        number: 135,
+        path: "docs/decisions/0135-serve-scoped-evaluation-reports-to-local-operators.md",
+        title: "Serve scoped evaluation reports to local operators",
     },
 ];
 

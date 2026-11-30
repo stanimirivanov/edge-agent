@@ -15,10 +15,9 @@ const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor::new(
 
 fn main() -> ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    if args
-        .first()
-        .is_some_and(|a| a.starts_with("offline-") || a == "serve")
-    {
+    if args.first().is_some_and(|a| {
+        a.starts_with("offline-") || matches!(a.as_str(), "serve" | "serve-evaluation-reports")
+    }) {
         let telemetry = if args.iter().map(String::as_str).eq(["offline-worker"]) {
             Telemetry::start(
                 "EDGEAGENT_PROJECTOR_OTLP_ENDPOINT",
