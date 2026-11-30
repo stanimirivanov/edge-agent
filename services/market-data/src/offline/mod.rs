@@ -1,5 +1,6 @@
 //! Finite, local-infrastructure, invented-data worker. Vendor activation is absent.
 mod bootstrap;
+mod browser_outcome;
 mod config;
 mod fixture;
 mod handling;
@@ -80,6 +81,7 @@ pub(super) fn run(args: &[String]) -> std::process::ExitCode {
                         | "offline-explanation-authorize"
                         | "offline-explanation-permit"
                         | "offline-model-disclosure-permit"
+                        | "offline-browser-outcome-permit"
                 )
             }) {
                 let mut cause = Some(error.as_ref() as &(dyn std::error::Error + 'static));
@@ -93,6 +95,7 @@ pub(super) fn run(args: &[String]) -> std::process::ExitCode {
                                     "offline-explanation-authorize"
                                         | "offline-explanation-permit"
                                         | "offline-model-disclosure-permit"
+                                        | "offline-browser-outcome-permit"
                                 ) && e.kind() == EvidenceStorageErrorKind::Expired)
                         })
                         || matches!(
@@ -111,6 +114,7 @@ pub(super) fn run(args: &[String]) -> std::process::ExitCode {
                                     "offline-explanation-authorize"
                                         | "offline-explanation-permit"
                                         | "offline-model-disclosure-permit"
+                                        | "offline-browser-outcome-permit"
                                 ) && matches!(
                                     e.kind(),
                                     EvidenceStorageErrorKind::NotFound
@@ -169,6 +173,9 @@ async fn execute(config: &config::Config) -> Result {
         }
         let backend = object_store::local::LocalFileSystem::new_with_prefix(config.root.join("objects"))?;
         let storage = ImmutableEvidenceStore::new(Arc::new(backend), Duration::from_secs(15))?;
+        if matches!(config.command.as_str(), "offline-browser-outcome-review" | "offline-browser-outcome-permit") {
+            return browser_outcome::execute(config,&bridge,&ledger,&storage).await;
+        }
         if matches!(config.command.as_str(), "offline-model-disclosure-review" | "offline-model-disclosure-permit") {
             return model_disclosure::execute(config,&bridge,&ledger,&storage).await;
         }

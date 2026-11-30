@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO edgeagent_browser_outcome_reviews(rights_scope,audience,browser_contract,revision,decision,agreement,valid_from_ms,expires_at_ms,actor) VALUES($1,$2,$3,$4,$5,$6,$7,$8,session_user)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Varchar",
+        "Varchar",
+        "Varchar",
+        "Int8",
+        "Text",
+        "Varchar",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "90a2efe7d8f65236c08d5e47e59acbd78c04a727fe63ee9df6e7f7c550c911d5"
+}

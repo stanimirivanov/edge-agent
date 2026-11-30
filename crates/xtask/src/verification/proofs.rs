@@ -256,6 +256,7 @@ const RESEARCH_EVIDENCE_PROCESSES: Target = Target {
         "policy_companions_preserve_daily_evidence_and_distinguish_synthetic_coverage",
         "explanation_authorization_requires_current_exact_owner_review",
         "model_disclosure_commands_require_independent_current_owner_review",
+        "browser_outcome_commands_require_independent_current_owner_review",
     ],
 };
 const RESEARCH_CORRELATION: Target = Target {
@@ -1235,9 +1236,8 @@ mod tests {
             }
         }
         let inventory = ignored_inventory();
-        // Includes the owner and projector upgrade proof.
-        assert_eq!(inventory.len(), 194);
-        assert_eq!(inventory.iter().collect::<BTreeSet<_>>().len(), 194);
+        assert_eq!(inventory.len(), 195);
+        assert_eq!(inventory.iter().collect::<BTreeSet<_>>().len(), 195);
         let expected = inventory
             .into_iter()
             .filter(|identity| *identity != "messaging::tests::payload_decode_throughput_probe")

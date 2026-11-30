@@ -1,0 +1,85 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT revision,decision,agreement,valid_from_ms,expires_at_ms,actor::text AS \"actor!\"\n            FROM edgeagent_browser_outcome_reviews WHERE rights_scope=$1 AND audience=$2 AND browser_contract=$3\n            ORDER BY revision DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "revision",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "edgeagent_browser_outcome_reviews",
+            "name": "revision"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "decision",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "edgeagent_browser_outcome_reviews",
+            "name": "decision"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "agreement",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "edgeagent_browser_outcome_reviews",
+            "name": "agreement"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "valid_from_ms",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "edgeagent_browser_outcome_reviews",
+            "name": "valid_from_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "expires_at_ms",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "edgeagent_browser_outcome_reviews",
+            "name": "expires_at_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "actor!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "55b8f8fae4a1424be8eb095f07c2e9fe81a52fd7c9048755fd435f80d568c59c"
+}

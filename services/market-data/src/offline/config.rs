@@ -97,13 +97,14 @@ impl Config {
             "offline-research-once" | "offline-research-worker" | "offline-research-read" | "offline-research-policy-read"
             | "offline-explanation-review" | "offline-explanation-authorize" | "offline-explanation-permit"
             | "offline-model-disclosure-review" | "offline-model-disclosure-permit"
+            | "offline-browser-outcome-review" | "offline-browser-outcome-permit"
                 if args.len() == if matches!(command.as_str(), "offline-explanation-authorize" | "offline-explanation-permit") { 3 } else { 2 } => {
                 let id=EvidenceId::new(&args[1]).map_err(|_|ConfigError("research requires one owner-installed acquisition ID"))?;
                 request=Some(u128::from_str_radix(id.as_str(),16)?);
                 if matches!(command.as_str(), "offline-explanation-authorize" | "offline-explanation-permit") {
                     serving_audience = Some(EvidenceId::new(&args[2]).map_err(|_| ConfigError("invalid serving audience"))?);
                 }
-                if command != "offline-explanation-review" {
+                if !matches!(command.as_str(), "offline-explanation-review" | "offline-browser-outcome-review") {
                     let scope=required("EDGEAGENT_OFFLINE_RESEARCH_SCOPE")?;
                     if scope.is_empty() || scope.len()>64 || !scope.bytes().all(|b|b.is_ascii_alphanumeric() || b"._-".contains(&b)) {return Err(ConfigError("invalid research operator scope").into());}
                 }
@@ -189,6 +190,7 @@ impl Config {
                         | "offline-research-policy-read"
                         | "offline-explanation-authorize"
                         | "offline-explanation-permit"
+                        | "offline-browser-outcome-permit"
                 ) {
                     BudgetError::with_source(BudgetErrorKind::Storage, error).into()
                 } else {
