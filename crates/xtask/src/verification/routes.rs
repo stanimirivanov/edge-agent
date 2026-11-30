@@ -428,6 +428,18 @@ const ROUTES: &[Route] = &[
         checks: &["research-evidence"],
     },
     Route {
+        matcher: Matcher::Prefix("crates/contracts/browser/"),
+        guides: &["docs/development/browser-research-contract.md"],
+        checks: &["browser-research-contracts"],
+    },
+    Route {
+        matcher: Matcher::Exact(
+            "crates/event-spine-conformance/tests/browser_research_contract.rs",
+        ),
+        guides: &["docs/development/browser-research-contract.md"],
+        checks: &["browser-research-contracts"],
+    },
+    Route {
         matcher: Matcher::Prefix("crates/contracts/src/research"),
         guides: &["docs/development/research-contracts.md"],
         checks: &["research-contracts"],

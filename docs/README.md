@@ -111,6 +111,8 @@ For M04 owner artifact transitions, read [Research lifecycle](development/resear
 
 For M04 Gateway Research queries, read [Gateway queries](development/gateway-queries.md) and [ADR-0087](decisions/0087-query-research-through-the-local-gateway.md).
 
+For M11 browser contract publication, read [Browser Research outcome contract](development/browser-research-contract.md).
+
 For M04 durable HTTP submission, read [Gateway admission](development/gateway-admission.md) and [ADR-0082](decisions/0082-admit-research-through-a-durable-local-gateway.md).
 
 For M04 atomic research completion, read [research persistence](development/research-persistence.md).

@@ -859,6 +859,7 @@ fn inventory_and_default_acceptance_are_complete_and_credential_free() -> Result
             "relay-policy-contracts",
             "contracts-preserve-order",
             "gateway-http",
+            "browser-research-contracts",
             "gateway-query-contracts",
             "projector-query-contracts",
             "research-lifecycle",

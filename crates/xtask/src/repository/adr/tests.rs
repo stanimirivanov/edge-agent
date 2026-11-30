@@ -168,12 +168,12 @@ fn unaccepted_replacement_cannot_claim_supersession() {
 fn retained_high_water_detects_deleting_the_latest_decision() {
     // This literal is an independent published floor, not derived from the
     // identity ledger that the test protects.
-    let complete = records_through(135);
+    let complete = records_through(136);
     assert!(validate_sequence(&complete).is_empty());
 
-    let truncated = records_through(134);
+    let truncated = records_through(135);
     let rendered = render(&validate_sequence(&truncated));
-    assert!(rendered.contains("repository policy records 0135"));
+    assert!(rendered.contains("repository policy records 0136"));
 }
 
 #[test]

@@ -36,6 +36,7 @@ edgeagent-audit-projector = { path = "../../services/audit-projector" }
 futures-util.workspace = true
 opentelemetry-proto.workspace = true
 prost.workspace = true
+sha2.workspace = true
 
 [lints]
 workspace = true
