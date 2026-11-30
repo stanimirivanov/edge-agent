@@ -126,7 +126,10 @@ const ACCOUNT_ADMISSION: Target = Target {
 const ACCOUNT_HISTORY: Target = Target {
     package: "edgeagent-execution-simulator",
     name: "account_history",
-    identities: &["socket_rechecks_the_owner_grant_between_pages"],
+    identities: &[
+        "socket_rechecks_the_owner_grant_between_pages",
+        "projection::projector_processes_resume_backfill_and_rebuild_with_duplicate_delivery",
+    ],
 };
 const ACCOUNT_ADMISSION_DEPENDENCIES: &[Requirement] = &[
     Requirement::Environment("EDGEAGENT_POSTGRES_URL"),
@@ -599,7 +602,7 @@ pub(super) fn checks() -> Vec<Check> {
             "account-history-processes",
             &ACCOUNT_HISTORY,
             POSTGRES,
-            "The packaged owner command serves synthetic history by Unix peer UID and current account grant, with bounded pages and fail-closed legacy handling.",
+            "Real owner and projector processes prove UID-checked pages, revocation, restart, gap backfill, duplicate delivery and rebuild with isolated PostgreSQL roles.",
         ),
         suite(
             "event-spine-processes",
@@ -806,6 +809,16 @@ fn exact(
     check
 }
 
+pub(super) fn process_wrapper(id: &str) -> Option<&'static str> {
+    match id {
+        "research-processes" | "research-image-owner" => {
+            Some("scripts/verify_research_processes.py")
+        }
+        "account-history-processes" => Some("scripts/verify_account_history_processes.py"),
+        _ => None,
+    }
+}
+
 fn suite(
     id: &'static str,
     target: &Target,
@@ -842,18 +855,15 @@ fn suite(
         } else {
             &["local-platform"]
         },
-        command: if matches!(id, "research-processes" | "research-image-owner") {
-            CommandSpec {
+        command: match process_wrapper(id) {
+            Some(script) => CommandSpec {
                 program: Program::Python,
-                args: std::iter::once("scripts/verify_research_processes.py")
-                    .chain(args)
-                    .collect(),
-            }
-        } else {
-            CommandSpec {
+                args: std::iter::once(script).chain(args).collect(),
+            },
+            None => CommandSpec {
                 program: Program::Cargo,
                 args,
-            }
+            },
         },
         prerequisites,
         // List the whole target, not the filtered test: otherwise a newly
@@ -1222,8 +1232,8 @@ mod tests {
         }
         let inventory = ignored_inventory();
         // Includes the owner and projector upgrade proof.
-        assert_eq!(inventory.len(), 192);
-        assert_eq!(inventory.iter().collect::<BTreeSet<_>>().len(), 192);
+        assert_eq!(inventory.len(), 193);
+        assert_eq!(inventory.iter().collect::<BTreeSet<_>>().len(), 193);
         let expected = inventory
             .into_iter()
             .filter(|identity| *identity != "messaging::tests::payload_decode_throughput_probe")

@@ -37,6 +37,10 @@ at least 60-second ACK wait, three maximum deliveries and 1–32 pending ACKs. T
 consumer validates actual subject against payload route before projection. SIGINT/
 SIGTERM stop intake; each operation is bounded. No topology or deployment is created.
 
+For Simulation account views, use the separate
+[account catch-up and rebuild command](account-audit.md#projector-catch-up-and-rebuild)
+with projector migration 0003 and a local owner socket.
+
 ## Atomic projection and unresolved input
 
 The [store](../../services/audit-projector/src/store.rs) validates existing Research

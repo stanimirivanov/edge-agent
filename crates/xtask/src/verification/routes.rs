@@ -127,6 +127,11 @@ const ROUTES: &[Route] = &[
         checks: &["harness-tests", "explanation-performance-probe"],
     },
     Route {
+        matcher: Matcher::Exact("scripts/verify_account_history_processes.py"),
+        guides: &["docs/development/account-audit.md"],
+        checks: &["account-history-processes"],
+    },
+    Route {
         matcher: Matcher::Exact("scripts/verify_research_processes.py"),
         guides: &["docs/development/research-processes.md"],
         checks: &["research-processes"],
@@ -186,6 +191,7 @@ const ROUTES: &[Route] = &[
         guides: &["docs/development/projector-runtime.md"],
         checks: &[
             "projector-query-contracts",
+            "account-history-processes",
             "projector-postgres",
             "projector-broker",
             "sqlx-metadata",

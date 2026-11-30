@@ -177,6 +177,30 @@ partial snapshot and restart. A refusal contains only `error` with code
 page. Legacy rows without continuations still support audit reads and cause
 evaluation reads of those rows to return `history_unavailable`.
 
+## Projector catch-up and rebuild
+
+Use `edgeagent-audit-projector offline-account-catch-up` with the existing
+`EDGEAGENT_POSTGRES_URL`, `EDGEAGENT_PROJECTOR_SCHEMA` and
+`EDGEAGENT_PROJECTOR_SCOPE` settings. Apply projector migration 0003 in the
+private schema. The projector login needs schema usage and SELECT, INSERT and
+UPDATE on `edgeagent_account_views`. It needs no simulator database access.
+
+Set `EDGEAGENT_PROJECTOR_ACCOUNT_SOCKET` to the absolute owner socket path,
+`EDGEAGENT_PROJECTOR_ACCOUNT_OWNER_UID` to the owner's numeric UID as observed
+from the projector, and `EDGEAGENT_PROJECTOR_ACCOUNT` to the expected lowercase
+hex account identity. Follow the protected directory and separate UID guidance
+above. The projector checks the peer UID on each connection before sending a
+request. The owner still checks the projector's current account grant.
+
+The command reads genesis and pins the observed owner revision. It resumes at
+the committed projector revision and commits each complete ordered page. On
+success stdout contains the retained revision. A grant refusal, gap, changed
+high-water or unavailable owner exits with a failure and leaves any committed
+prefix usable on retry. To rebuild, prepare an empty projector schema and
+repeat the command with the original scope and owner binding. Keep the
+existing schema available until the rebuild is verified.
+See [ADR-0134](../decisions/0134-rebuild-account-views-through-the-owner-socket.md).
+
 ## Verification
 
 `cargo xtask verify --check account-history-processes` runs the packaged

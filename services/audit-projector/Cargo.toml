@@ -22,7 +22,7 @@ async-nats.workspace = true
 reqwest = { workspace = true, features = ["rustls-no-provider"] }
 rustls.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 sqlx.workspace = true
 tokio = { workspace = true, features = ["net", "process", "io-util", "signal", "time"] }
 url.workspace = true

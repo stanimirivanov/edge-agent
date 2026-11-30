@@ -7,7 +7,7 @@ use sqlx::{Connection, PgConnection};
 use std::{
     os::unix::fs::{DirBuilderExt as _, MetadataExt as _},
     panic::AssertUnwindSafe,
-    path::Path,
+    path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
 };
@@ -18,19 +18,29 @@ use tokio::{
     time::timeout,
 };
 
+#[path = "account_history/projection.rs"]
+mod projection;
+
 #[tokio::test]
 #[ignore = "requires isolated EDGEAGENT_POSTGRES_URL"]
 async fn socket_rechecks_the_owner_grant_between_pages() -> Result<(), Error> {
+    fixture("history", exercise).await
+}
+
+async fn fixture(
+    label: &str,
+    run: impl AsyncFnOnce(&mut PgConnection, &str, &str, &str, &Path) -> Result<(), Error>,
+) -> Result<(), Error> {
     let url = std::env::var("EDGEAGENT_POSTGRES_URL")?;
     if url != "postgresql://edgeagent:edgeagent-local-postgres@127.0.0.1:5432/edgeagent" {
         return Err("account history proof requires the disposable loopback fixture".into());
     }
     let mut database = PgConnection::connect(&url).await?;
-    let schema = format!("sim_history_{}", std::process::id());
+    let schema = format!("sim_{label}_{}", std::process::id());
     let role = format!("{schema}_reader");
     let dir = std::env::temp_dir().join(&schema);
     std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
-    let result = AssertUnwindSafe(exercise(&mut database, &url, &schema, &role, &dir))
+    let result = AssertUnwindSafe(run(&mut database, &url, &schema, &role, &dir))
         .catch_unwind()
         .await;
     let cleanup = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
@@ -48,13 +58,13 @@ async fn socket_rechecks_the_owner_grant_between_pages() -> Result<(), Error> {
     Ok(())
 }
 
-async fn exercise(
+async fn seed_owner(
     database: &mut PgConnection,
     url: &str,
     schema: &str,
     role: &str,
     dir: &Path,
-) -> Result<(), Error> {
+) -> Result<(Scenario, Command, PathBuf, u32), Error> {
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "CREATE SCHEMA {schema}; SET search_path TO {schema}"
     )))
@@ -114,6 +124,18 @@ async fn exercise(
         .env("EDGEAGENT_ACCOUNT_HISTORY_MANIFEST", manifest)
         .stdout(Stdio::null())
         .kill_on_drop(true);
+    Ok((scenario, command, socket, uid))
+}
+
+async fn exercise(
+    database: &mut PgConnection,
+    url: &str,
+    schema: &str,
+    role: &str,
+    dir: &Path,
+) -> Result<(), Error> {
+    let (scenario, mut command, socket, uid) = seed_owner(database, url, schema, role, dir).await?;
+    let context = scenario.context(1)?;
     let mut refused = command
         .env("EDGEAGENT_ACCOUNT_HISTORY_UID", (uid ^ 1).to_string())
         .spawn()?;
