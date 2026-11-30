@@ -248,3 +248,4 @@ How will the assumptions and consequences be verified?
 | [ADR-0134](0134-rebuild-account-views-through-the-owner-socket.md) | Accepted | Rebuild account views through the owner socket. |
 | [ADR-0135](0135-serve-scoped-evaluation-reports-to-local-operators.md) | Accepted | Serve scoped evaluation reports to local operators. |
 | [ADR-0136](0136-publish-the-browser-research-read-contract.md) | Accepted | Publish the browser Research read contract. |
+| [ADR-0137](0137-authorize-browser-research-outcomes-with-current-owner-reviews.md) | Accepted | Authorize browser Research outcomes with current owner reviews. |

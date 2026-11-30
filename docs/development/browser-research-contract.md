@@ -53,7 +53,14 @@ integer range. Evidence digests are identifiers with no dereference capability.
 
 The source publication contains schema and digest only. Consult
 [ADR-0136](../decisions/0136-publish-the-browser-research-read-contract.md) for
-the activation boundary. The existing [local operator queries](gateway-queries.md)
-have a different trust profile. The T2 publication gate checks the schema digest,
-operation surface and synthetic response fixtures. Runtime authorization and
-Gateway-to-browser conformance will be qualified when the route is enabled.
+the activation boundary and
+[ADR-0137](../decisions/0137-authorize-browser-research-outcomes-with-current-owner-reviews.md)
+for current ownership, disclosure reviews, and verified identity mapping.
+The [owner authorization contract](../../crates/contracts/src/browser_outcome_authorization.rs)
+binds a fresh MarketData check to its exact subject and browser audience.
+Run `cargo test --locked -p edgeagent-contracts --test browser_outcome_authorization`
+for its canonical wire and binding checks. The existing
+[local operator queries](gateway-queries.md) have a different trust profile.
+The publication gate checks the schema digest, operation surface and synthetic
+responses. Runtime authorization and Gateway-to-browser conformance will be
+qualified when the route is enabled.
