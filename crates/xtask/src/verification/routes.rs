@@ -375,6 +375,16 @@ const ROUTES: &[Route] = &[
         ],
     },
     Route {
+        matcher: Matcher::Exact("crates/market-data-postgres/src/research/browser_outcome.rs"),
+        guides: &["docs/development/browser-research-contract.md"],
+        checks: &["research-evidence-processes", "sqlx-metadata"],
+    },
+    Route {
+        matcher: Matcher::Exact("services/market-data/src/offline/browser_outcome.rs"),
+        guides: &["docs/development/browser-research-contract.md"],
+        checks: &["research-evidence-processes"],
+    },
+    Route {
         matcher: Matcher::Exact("services/market-data/src/offline/research.rs"),
         guides: &["docs/development/research-acquisition.md"],
         checks: &["research-evidence-processes"],

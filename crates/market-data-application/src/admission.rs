@@ -1,7 +1,9 @@
 //! Canonical owner-private precise v1/v2 and native-date admission. Digests are not authority.
 use super::budget::{BudgetError as Error, BudgetErrorKind as Kind};
 use crate::*;
-use edgeagent_contracts::evidence::{AcquireEvidence, DailyEvidenceArtifact, EvidenceId};
+use edgeagent_contracts::evidence::{
+    AcquireEvidence, DailyEvidenceArtifact, EvidenceDigest, EvidenceId,
+};
 use edgeagent_market_data_domain::*;
 use std::collections::BTreeMap;
 mod codec;
@@ -353,6 +355,20 @@ impl AdmissionRecord {
     /// # Errors
     /// Rejects incomplete owner records; never accepts caller-supplied scope.
     pub fn model_disclosure_rights_scope(&self) -> Result<String, Error> {
+        Ok(self
+            .rights_feed_scope("market-data.model-disclosure-rights-scope.v1")?
+            .as_str()
+            .into())
+    }
+
+    /// Digest of the sealed browser-outcome rights/feed scope (ADR-0137).
+    /// # Errors
+    /// Rejects incomplete owner records.
+    pub fn browser_outcome_rights_scope(&self) -> Result<EvidenceDigest, Error> {
+        self.rights_feed_scope("market-data.browser-outcome-rights-scope.v1")
+    }
+
+    fn rights_feed_scope(&self, kind: &str) -> Result<EvidenceDigest, Error> {
         let mut data = BTreeMap::new();
         for name in [
             "rights",
@@ -376,12 +392,11 @@ impl AdmissionRecord {
                     .ok_or_else(|| Error::new(Kind::Invalid))?,
             );
         }
-        let value =
-            serde_json::json!({"kind":"market-data.model-disclosure-rights-scope.v1", "data":data});
+        let value = serde_json::json!({"kind":kind, "data":data});
         let mut bytes = edgeagent_contracts::canonical_json_bytes(&value)
             .map_err(|_| Error::new(Kind::Invalid))?;
         bytes.push(b'\n');
-        Ok(DailyEvidenceArtifact::hash(&bytes).as_str().into())
+        Ok(DailyEvidenceArtifact::hash(&bytes))
     }
     /// Bind an object upload to all original request/scope and authority identities.
     /// # Errors

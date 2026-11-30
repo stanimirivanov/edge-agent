@@ -49,6 +49,38 @@ artifact is beyond its validity bound, or it cannot represent the facts within
 the contract. Scores and Unix milliseconds use integers in the exact JavaScript
 integer range. Evidence digests are identifiers with no dereference capability.
 
+## MarketData reviews
+
+Apply MarketData migration 0014 after 0013 in the owner schema. Fresh
+`offline-init` installations apply the ordered migrations. The owner uses
+`edgeagent-market-data offline-browser-outcome-review ACQUISITION_ID` with
+the existing offline profile and schema-owner database identity. Supply one
+canonical JSON record on stdin, with sorted keys and a final LF. Its fields
+are `agreement`, `audience`, `browser_contract`, `decision`,
+`expires_at_ms`, `revision`, and `valid_from_ms`. The agreement and
+audience are nonzero lowercase hex evidence IDs, and the browser contract
+is the reviewed schema SHA-256. MarketData derives the rights scope from
+the sealed admission for the acquisition. The command writes no stdout.
+
+Start at revision 1. Append the next revision to allow, deny, or revoke.
+An exact retry of the latest revision by the same actor succeeds. The latest
+review governs even if its validity interval has ended or has yet to start.
+The history retains the database session actor and timestamp.
+
+The trusted local caller invokes
+`edgeagent-market-data offline-browser-outcome-permit ACQUISITION_ID` with
+the canonical owner request on stdin and the configured Research scope.
+The owner verifies the exact retained publication and storage object, then
+checks current rights, retention and review before returning the bounded
+snapshot. Exit 77 means denied, 75 unavailable, and 65 invalid input or
+owner data. Refusals provide no usable snapshot. The installed command uses
+invented offline evidence. Research integration must authenticate this owner
+exchange and validate the rest of the outcome under ADR-0137.
+
+Run `cargo xtask verify --check research-evidence-processes --python python3`
+against isolated PostgreSQL to qualify these commands. To roll back the
+commands, stop their callers and keep migration 0014 and its review history.
+
 ## Boundaries and verification
 
 The source publication contains schema and digest only. Consult

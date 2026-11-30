@@ -1,6 +1,8 @@
 //! Durable MarketData-owned research/acquisition correlation; no peer tables or external I/O.
+mod browser_outcome;
 mod explanation_serving;
 mod model_disclosure;
+pub use browser_outcome::BrowserOutcomeReview;
 use edgeagent_contracts::{
     Component, MessageEnvelope, MessageMetadata,
     evidence::{AcquireEvidence, EvidenceDigest, EvidenceId},
@@ -140,15 +142,19 @@ impl PostgresResearchEvidence {
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         request: &ResearchRequest,
     ) -> Result<(), Error> {
-        let key = format!(
-            "edgeagent.research-evidence/{}/{}",
-            request.scope, request.request_id
-        );
+        Self::fence_identity(tx, &request.scope, &request.request_id).await
+    }
+    async fn fence_identity(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        scope: &str,
+        id: &str,
+    ) -> Result<(), Error> {
+        let key = format!("edgeagent.research-evidence/{scope}/{id}");
         sqlx::query!("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", key)
             .execute(&mut **tx)
             .await
             .map_err(Error::storage)?;
-        let denied=sqlx::query_scalar!(r#"SELECT EXISTS(SELECT 1 FROM edgeagent_research_evidence_denials WHERE caller_scope=$1 AND request_id=$2) AS "denied!""#,request.scope,request.request_id).fetch_one(&mut **tx).await.map_err(Error::storage)?;
+        let denied=sqlx::query_scalar!(r#"SELECT EXISTS(SELECT 1 FROM edgeagent_research_evidence_denials WHERE caller_scope=$1 AND request_id=$2) AS "denied!""#,scope,id).fetch_one(&mut **tx).await.map_err(Error::storage)?;
         if denied {
             return Err(Error::new(K::Denied));
         }

@@ -448,7 +448,7 @@ mod tests {
     fn acquisition_schema_assembly_includes_the_ledger_migration() -> Result<(), Box<dyn Error>> {
         let root = super::super::workspace_root();
         let paths = inbox_migrations(&root.join("crates/market-data-postgres/migrations"))?;
-        assert_eq!(paths.len(), 13);
+        assert_eq!(paths.len(), 14);
         assert_eq!(
             paths
                 .iter()
@@ -468,6 +468,7 @@ mod tests {
                 OsStr::new("0011_research_evidence.sql"),
                 OsStr::new("0012_explanation_serving_reviews.sql"),
                 OsStr::new("0013_model_disclosure_reviews.sql"),
+                OsStr::new("0014_browser_outcome_reviews.sql"),
             ]
         );
         assert_eq!(
@@ -481,8 +482,9 @@ mod tests {
         assert!(library.contains("0004_native_preparation.sql"));
         assert_eq!(
             paths.last().and_then(|p| p.file_name()),
-            Some(OsStr::new("0013_model_disclosure_reviews.sql"))
+            Some(OsStr::new("0014_browser_outcome_reviews.sql"))
         );
+        assert!(library.contains("0014_browser_outcome_reviews.sql"));
         Ok(())
     }
 }

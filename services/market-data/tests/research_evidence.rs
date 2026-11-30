@@ -11,6 +11,156 @@ use edgeagent_market_data_postgres::{PostgresAcquisitionLedger, PostgresResearch
 use futures_util::{FutureExt, TryStreamExt};
 mod research_support;
 use research_support::*;
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL via EDGEAGENT_POSTGRES_URL"]
+async fn browser_outcome_commands_require_independent_current_owner_review() -> Result {
+    use edgeagent_contracts::browser_outcome_authorization::{Permit, Request};
+    const ACQUISITION: &str = "00000000000000000000000000000001";
+    let h = Harness::new().await?;
+    let result = std::panic::AssertUnwindSafe(async {
+        let research = h.seed("history-v1").await?;
+        let event = h.once(&delivery(&research, "browser-outcome")?).await?;
+        let ResearchEvidence::Ready { decision, .. } = ResearchEvidence::from_envelope(&event)?
+        else {
+            return Err("missing ready evidence".into());
+        };
+        let EvidenceOutcome::Ready { object } = decision.outcome else {
+            return Err("missing evidence object".into());
+        };
+        let request = Request {
+            operation: EvidenceId::new(&"1".repeat(32))?,
+            scope: research.scope,
+            request_id: research.request_id,
+            artifact: EvidenceDigest::new(&"a".repeat(64))?,
+            decision: EvidenceDigest::new(&"b".repeat(64))?,
+            decision_at_ms: research.decision_at_ms,
+            acquisition: EvidenceId::new(ACQUISITION)?,
+            publication: DailyEvidenceArtifact::hash(&event.to_json()?),
+            evidence: object.sha256,
+            audience: EvidenceId::new(&"2".repeat(32))?,
+            browser_contract: DailyEvidenceArtifact::hash(include_bytes!(
+                "../../../crates/contracts/browser/research-outcome/1.0.0/openapi.json"
+            )),
+        };
+        let check = ["offline-browser-outcome-permit", ACQUISITION];
+        let admin = ["offline-browser-outcome-review", ACQUISITION];
+        let bytes = request.canonical_bytes()?;
+        let missing = h.run(&check, Some(&bytes)).await?;
+        assert_eq!(missing.status.code(), Some(77));
+        assert!(missing.stdout.is_empty());
+        let cutoff = request.decision_at_ms;
+        let review = |revision, decision, from, until| -> Result<Vec<u8>> {
+            let mut bytes = edgeagent_contracts::canonical_json_bytes(&serde_json::json!({
+                "audience": request.audience, "browser_contract": request.browser_contract,
+                "revision": revision, "decision": decision, "agreement": "3".repeat(32),
+                "valid_from_ms": from, "expires_at_ms": until,
+            }))?;
+            bytes.push(b'\n');
+            Ok(bytes)
+        };
+        let explanation = serde_json::json!({
+            "audience": request.audience, "agreement": "3".repeat(32), "revision": 1,
+            "decision": "allow", "valid_from_ms": cutoff, "expires_at_ms": cutoff + 60000,
+        });
+        h.success(
+            &["offline-explanation-review", ACQUISITION],
+            Some(&serde_json::to_vec(&explanation)?),
+        ).await?;
+        assert_eq!(h.run(&check, Some(&bytes)).await?.status.code(), Some(77));
+
+        let allow = review(1, "allow", cutoff, cutoff + 60000)?;
+        assert!(h.success(&admin, Some(&allow)).await?.is_empty());
+        assert!(h.success(&admin, Some(&allow)).await?.is_empty());
+        for conflict in [
+            review(1, "deny", cutoff, cutoff + 60000)?,
+            review(3, "allow", cutoff, cutoff + 60000)?,
+            format!(" {}", String::from_utf8(allow.clone())?).into_bytes(),
+        ] {
+            let refused = h.run(&admin, Some(&conflict)).await?;
+            assert!(!refused.status.success() && refused.stdout.is_empty());
+        }
+        let permit = Permit::decode(&h.success(&check, Some(&bytes)).await?)?;
+        permit.bind(&request, permit.checked_at_ms)?;
+        assert_eq!(permit.review_revision, 1);
+        assert_eq!(permit.expires_at_ms, cutoff + 60000);
+
+        for (field, different) in [
+            ("audience", serde_json::json!("9".repeat(32))),
+            ("browser_contract", serde_json::json!("9".repeat(64))),
+            ("publication", serde_json::json!("9".repeat(64))),
+            ("evidence", serde_json::json!("9".repeat(64))),
+            ("decision_at_ms", serde_json::json!(cutoff + 1)),
+            ("request_id", serde_json::json!("unknown")),
+        ] {
+            let mut foreign = serde_json::to_value(&request)?;
+            foreign[field] = different;
+            let foreign: Request = serde_json::from_value(foreign)?;
+            let denied = h.run(&check, Some(&foreign.canonical_bytes()?)).await?;
+            assert_eq!(denied.status.code(), Some(77), "{field}");
+            assert!(denied.stdout.is_empty());
+        }
+
+        for (revision, decision, from, until) in [
+            (2, "allow", cutoff - 2000, cutoff - 1000),
+            (3, "allow", cutoff + 120000, cutoff + 180000),
+            (4, "revoke", cutoff, cutoff + 60000),
+        ] {
+            h.success(&admin, Some(&review(revision, decision, from, until)?)).await?;
+            let denied = h.run(&check, Some(&bytes)).await?;
+            assert_eq!(denied.status.code(), Some(77));
+            assert!(denied.stdout.is_empty());
+        }
+        h.success(&admin, Some(&review(5, "allow", cutoff, cutoff + 60000)?)).await?;
+
+        let mut untrusted = h.pool.begin().await?;
+        sqlx::raw_sql("GRANT INSERT ON edgeagent_browser_outcome_reviews TO pg_read_all_data")
+            .execute(&mut *untrusted).await?;
+        sqlx::raw_sql("SET LOCAL SESSION AUTHORIZATION pg_read_all_data")
+            .execute(&mut *untrusted).await?;
+        let refused = sqlx::query(
+            "INSERT INTO edgeagent_browser_outcome_reviews
+             SELECT rights_scope,audience,browser_contract,6,'allow',agreement,valid_from_ms,expires_at_ms,actor,recorded_at
+             FROM edgeagent_browser_outcome_reviews WHERE revision=5"
+        ).execute(&mut *untrusted).await.err().ok_or("nonowner inserted review")?;
+        assert_eq!(refused.as_database_error().map(sqlx::error::DatabaseError::message),
+            Some("browser outcome reviews require append by schema owner"));
+        untrusted.rollback().await?;
+        for mutation in [
+            "UPDATE edgeagent_browser_outcome_reviews SET decision='deny'",
+            "DELETE FROM edgeagent_browser_outcome_reviews",
+            "TRUNCATE edgeagent_browser_outcome_reviews",
+        ] {
+            assert!(sqlx::query(mutation).execute(&h.pool).await.is_err());
+        }
+        let audited: bool = sqlx::query_scalar(
+            "SELECT count(*)=5 AND bool_and(actor=session_user AND recorded_at IS NOT NULL)
+             FROM edgeagent_browser_outcome_reviews"
+        ).fetch_one(&h.pool).await?;
+        assert!(audited);
+
+        let objects = h.root.join("objects");
+        let hidden = h.root.join("hidden-objects");
+        std::fs::rename(&objects, &hidden)?;
+        std::fs::create_dir(&objects)?;
+        let unavailable = h.run(&check, Some(&bytes)).await?;
+        std::fs::remove_dir(&objects)?;
+        std::fs::rename(&hidden, &objects)?;
+        assert_eq!(unavailable.status.code(), Some(75));
+        assert!(unavailable.stdout.is_empty());
+
+        let owner = PostgresResearchEvidence::new(h.pool.clone()).owner_record(&request.acquisition).await?;
+        PostgresAcquisitionLedger::new(h.pool.clone()).revoke_evidence_scope(&owner.retention_scope()?).await?;
+        let denied = h.run(&check, Some(&bytes)).await?;
+        assert_eq!(denied.status.code(), Some(77));
+        assert!(denied.stdout.is_empty());
+        Ok(())
+    })
+    .catch_unwind()
+    .await;
+    h.finish(result).await
+}
+
 #[tokio::test]
 #[ignore = "requires isolated PostgreSQL via EDGEAGENT_POSTGRES_URL"]
 async fn pending_research_restarts_and_reordered_duplicates_reuse_one_acquisition() -> Result {
