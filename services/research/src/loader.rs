@@ -23,6 +23,18 @@ pub(crate) struct OwnerEndpoint {
     database: String,
 }
 
+pub(crate) fn challenge() -> crate::runtime::Result<EvidenceId> {
+    use std::io::Read as _;
+    let mut nonce = [0; 16];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut nonce)?;
+    Ok(EvidenceId::new(
+        &nonce
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>(),
+    )?)
+}
+
 impl OwnerEndpoint {
     pub(crate) fn from_environment() -> Result<Self, &'static str> {
         let binary = PathBuf::from(required("EDGEAGENT_RESEARCH_OWNER_BINARY")?);

@@ -34,8 +34,13 @@ fn main() -> ExitCode {
         }
         match result {
             Ok(()) => ExitCode::SUCCESS,
-            Err(_) => {
+            Err(error) => {
                 eprintln!("research worker failed closed");
+                if args[0] == "offline-browser-outcome-authorize" {
+                    return ExitCode::from(edgeagent_research::browser_outcome::refusal_code(
+                        error.as_ref(),
+                    ));
+                }
                 ExitCode::from(2)
             }
         }

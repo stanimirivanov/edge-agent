@@ -3,7 +3,7 @@ use crate::{
     explanation_model::HttpModel,
     explanation_owned::{Manifest, digest},
     explanation_worker::{authorize, commit},
-    loader::{OwnerEndpoint, OwnerLoader},
+    loader::{OwnerEndpoint, OwnerLoader, challenge},
     runtime::{Result, clock_ms},
 };
 use edgeagent_contracts::{
@@ -25,7 +25,6 @@ use edgeagent_research_postgres::{
     explanation_completion::{Completion, Receipt},
 };
 use std::{
-    io::Read as _,
     net::{Ipv4Addr, SocketAddrV4},
     time::Duration,
 };
@@ -445,15 +444,4 @@ async fn read_owner_permit(
         Ok(Some(permit))
     }
     .await
-}
-
-fn challenge() -> Result<EvidenceId> {
-    let mut nonce = [0; 16];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut nonce)?;
-    Ok(EvidenceId::new(
-        &nonce
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>(),
-    )?)
 }

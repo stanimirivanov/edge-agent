@@ -81,6 +81,41 @@ Run `cargo xtask verify --check research-evidence-processes --python python3`
 against isolated PostgreSQL to qualify these commands. To roll back the
 commands, stop their callers and keep migration 0014 and its review history.
 
+## Research disclosure grants
+
+Apply Research migration 0014 after 0013 in the Research schema. As the
+schema owner, invoke `edgeagent-research offline-browser-outcome-grant`
+with one bounded JSON object on stdin. Provide `read`, `revision`,
+`valid_from_ms`, `expires_at_ms`, and `revoked`. Supply the normal
+offline Research scope, schema and PostgreSQL settings.
+
+The `read` object names `scope`, `audience`, `browser_contract`, and
+`subject`. Use `{"kind":"observation"}` for scoped Projection
+observations. For `artifact`, `abstention`, and `lifecycle` subjects,
+also supply `request_id` and the SHA-256 `digest` of the exact canonical
+Research record. Use the latest consecutive grant revision and an inclusive
+start and exclusive end. The ledger records the owner session actor and
+timestamp. An exact same-actor retry succeeds. A newer revoked, future or
+expired revision refuses the read.
+
+The trusted local read caller runs
+`edgeagent-research offline-browser-outcome-authorize` with that `read`
+object. Set `EDGEAGENT_RESEARCH_BROWSER_AUDIENCE` and
+`EDGEAGENT_RESEARCH_BROWSER_CONTRACT` in the protected caller profile.
+Research checks the terminal fact against its retained state. For an
+artifact, configure the existing MarketData owner process installation.
+Research checks the one retained acquisition snapshot that supplies the
+whole evidence census, then rechecks its grant and lifecycle and verifies
+the exact MarketData permit again. Incomplete evidence binding refuses
+the read. Observation, Abstention and lifecycle grants authorize their
+bounded facts without disclosing MarketData evidence.
+
+Use a bounded process invocation of the installed binary with a controlled
+environment. Exit 0 and empty stdout authorize only that call. Exit 77
+means denied, 65 means invalid input, and 75 means unavailable or unusable
+owner state. The browser GET is a separate consumer. To roll back, stop
+callers and retain the additive grant ledger.
+
 ## Boundaries and verification
 
 The source publication contains schema and digest only. Consult

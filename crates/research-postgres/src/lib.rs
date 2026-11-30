@@ -1,5 +1,6 @@
 //! Research-owned exact completion/inbox/outbox transaction; no external I/O.
 #![forbid(unsafe_code)]
+pub mod browser_outcome;
 pub mod controls;
 pub mod experiments;
 pub mod explanation_attempts;
