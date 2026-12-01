@@ -122,6 +122,14 @@ pub(super) fn check(
                 ),
             ]
         }
+        Some("actions/attest") if super::release::is_handoff_attestation(step) => &[
+            ("subject-name", T("${{ matrix.image }}")),
+            ("subject-digest", T("${{ steps.build.outputs.digest }}")),
+            ("subject-version", T("${{ needs.plan.outputs.version }}")),
+            ("push-to-registry", B(true)),
+            ("predicate-type", T(super::release::HANDOFF_TYPE)),
+            ("predicate-path", T(super::release::HANDOFF_PATH)),
+        ],
         Some("actions/attest") => &[
             ("subject-name", T("${{ matrix.image }}")),
             ("subject-digest", T("${{ steps.build.outputs.digest }}")),

@@ -36,7 +36,10 @@ pub(super) fn scan_step(
         } else if name == "release-images.yml"
             && job == "publish"
             && key == "env"
-            && text(step, "run").is_some_and(super::release::is_attestation_verification)
+            && text(step, "run").is_some_and(|run| {
+                super::release::is_attestation_verification(run)
+                    || super::release::is_handoff_verification(run)
+            })
         {
             if let Some(config) = value.as_hash() {
                 for (field_name, value) in config {
@@ -85,7 +88,7 @@ fn scan_credentials(node: &Yaml, location: &str, problems: &mut Vec<String>) {
                 || compact.contains("github['token']")
                 || compact.contains("github[\"token\"]")
             {
-                problems.push(format!("{location}: credential expressions are forbidden outside the two narrowly scoped release token boundaries"));
+                problems.push(format!("{location}: credential expressions are forbidden outside the reviewed release token boundaries"));
             }
         }
         Yaml::Hash(map) => {
@@ -106,7 +109,7 @@ fn scan_credentials(node: &Yaml, location: &str, problems: &mut Vec<String>) {
 fn dangerous_context(value: &str) -> bool {
     // An exact reviewed expression inventory, not a permissive expression parser.
     // Unknown expressions fail closed, including quoted-delimiter and serialization tricks.
-    // Credential expressions occur only at the two explicit release exceptions above.
+    // Credential expressions occur only at the explicit release exceptions above.
     const EXPRESSIONS: &[&str] = &[
         "matrix.os",
         "matrix.candidate",

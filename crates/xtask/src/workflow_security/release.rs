@@ -10,6 +10,50 @@ const SIGN: &str = "cosign sign --yes \"${IMAGE}@${DIGEST}\"";
 const VERIFY: &str = "cosign verify --certificate-identity \"${CERTIFICATE_IDENTITY}\" --certificate-oidc-issuer \"${OIDC_ISSUER}\" \"${IMAGE}@${DIGEST}\"";
 const ATTEST_VERIFY: &str = "gh attestation verify \"oci://${IMAGE}@${DIGEST}\" --repo \"${REPOSITORY}\" --predicate-type https://slsa.dev/provenance/v1\ngh attestation verify \"oci://${IMAGE}@${DIGEST}\" --repo \"${REPOSITORY}\" --predicate-type https://cyclonedx.org/bom";
 
+const GATEWAY_ONLY: &str = "matrix.service == 'gateway'";
+pub(super) const HANDOFF_TYPE: &str =
+    "https://github.com/stanimirivanov/edge-agent/attestations/gateway-deployment-handoff/v1";
+pub(super) const HANDOFF_PATH: &str = "artifacts/gateway-deployment-handoff.json";
+const HANDOFF_WRITE: &str = r#"python scripts/gateway_handoff.py write --image "${IMAGE}" --digest "${DIGEST}" --repository "${REPOSITORY}" --tag "${RELEASE_TAG}" --source-revision "${SOURCE_REVISION}" --output artifacts/gateway-deployment-handoff.json"#;
+const HANDOFF_VERIFY: &str = r#"gh attestation verify "oci://${IMAGE}@${DIGEST}" --repo "${REPOSITORY}" --bundle-from-oci \
+  --signer-workflow "${REPOSITORY}/.github/workflows/release-images.yml" \
+  --signer-digest "${SOURCE_REVISION}" --source-digest "${SOURCE_REVISION}" \
+  --source-ref "refs/tags/${RELEASE_TAG}" --deny-self-hosted-runners \
+  --predicate-type https://github.com/stanimirivanov/edge-agent/attestations/gateway-deployment-handoff/v1 \
+  --format json > "${RUNNER_TEMP}/gateway-verified.json"
+python scripts/gateway_handoff.py verify --handoff artifacts/gateway-deployment-handoff.json \
+  --verification "${RUNNER_TEMP}/gateway-verified.json""#;
+pub(super) const HANDOFF_ENV: &[(&str, &str)] = &[
+    ("IMAGE", "${{ matrix.image }}"),
+    ("DIGEST", "${{ steps.build.outputs.digest }}"),
+    ("REPOSITORY", "${{ github.repository }}"),
+    ("RELEASE_TAG", "${{ github.ref_name }}"),
+    ("SOURCE_REVISION", "${{ github.sha }}"),
+];
+
+pub(super) fn is_handoff_write(run: &str) -> bool {
+    run.trim_end() == HANDOFF_WRITE
+}
+
+pub(super) fn is_handoff_verification(run: &str) -> bool {
+    run.trim_end() == HANDOFF_VERIFY
+}
+
+pub(super) fn is_handoff_attestation(step: &Yaml) -> bool {
+    is_action(step, "actions/attest")
+        && field(step, "with").is_some_and(|config| {
+            text(config, "predicate-type") == Some(HANDOFF_TYPE)
+                && text(config, "predicate-path") == Some(HANDOFF_PATH)
+        })
+}
+
+pub(super) fn gateway_handoff_step(step: &Yaml) -> bool {
+    text(step, "if") == Some(GATEWAY_ONLY)
+        && (is_handoff_attestation(step)
+            || text(step, "run")
+                .is_some_and(|run| is_handoff_write(run) || is_handoff_verification(run)))
+}
+
 pub(super) fn is_attestation_verification(run: &str) -> bool {
     canonical(run) == canonical(ATTEST_VERIFY)
 }
@@ -168,26 +212,33 @@ pub(super) fn check(root: &Yaml, problems: &mut Vec<String>) {
         }
     }
     let attestations: Vec<_> = action_steps(steps, "actions/attest").collect();
-    if attestations.len() != 2
+    let is_sbom = |step: &Yaml| {
+        field(step, "if").is_none()
+            && field(step, "with").is_some_and(|config| {
+                text(config, "sbom-path")
+                    == Some("artifacts/sbom/${{ matrix.binary }}.image.cdx.json")
+            })
+    };
+    let is_provenance = |step: &Yaml| {
+        field(step, "if").is_none()
+            && field(step, "with").is_some_and(|config| {
+                field(config, "sbom-path").is_none() && field(config, "predicate-type").is_none()
+            })
+    };
+    if attestations.len() != 3
         || attestations
             .iter()
-            .filter(|step| {
-                field(step, "with").is_some_and(|config| {
-                    text(config, "sbom-path")
-                        == Some("artifacts/sbom/${{ matrix.binary }}.image.cdx.json")
-                })
-            })
+            .filter(|step| is_provenance(step))
             .count()
             != 1
+        || attestations.iter().filter(|step| is_sbom(step)).count() != 1
         || attestations
             .iter()
-            .filter(|step| {
-                field(step, "with").is_some_and(|config| field(config, "sbom-path").is_none())
-            })
+            .filter(|step| is_handoff_attestation(step) && gateway_handoff_step(step))
             .count()
             != 1
     {
-        problems.push("jobs.publish: exactly one digest-scoped provenance attestation and one SBOM attestation are required".to_owned());
+        problems.push("jobs.publish: exactly one digest-scoped provenance, SBOM, and Gateway handoff attestation are required".to_owned());
     }
     for step in attestations {
         if field(step, "with").is_none_or(|config| {
@@ -211,6 +262,37 @@ pub(super) fn check(root: &Yaml, problems: &mut Vec<String>) {
             "jobs.publish: login, build, and evidence creation must retain their reviewed order"
                 .to_owned(),
         );
+    }
+    let handoff_verify_env = [HANDOFF_ENV, &[("GH_TOKEN", "${{ github.token }}")]].concat();
+    required_run(steps, "publish", HANDOFF_WRITE, HANDOFF_ENV, None, problems);
+    required_run(
+        steps,
+        "publish",
+        HANDOFF_VERIFY,
+        &handoff_verify_env,
+        None,
+        problems,
+    );
+    let release_verified = [SIGN, VERIFY, ATTEST_VERIFY].map(|command| {
+        steps.iter().position(|step| {
+            text(step, "run").is_some_and(|run| canonical(run) == canonical(command))
+        })
+    });
+    let handoff = [HANDOFF_WRITE, HANDOFF_VERIFY].map(|command| {
+        steps.iter().position(|step| {
+            gateway_handoff_step(step)
+                && text(step, "run").is_some_and(|run| run.trim_end() == command)
+        })
+    });
+    let attest = steps
+        .iter()
+        .position(|step| is_handoff_attestation(step) && gateway_handoff_step(step));
+    if !matches!(
+        (release_verified, handoff, attest),
+        ([Some(sign), Some(signature), Some(evidence)], [Some(write), Some(read)], Some(attest))
+            if sign < signature && signature < evidence && evidence < write && write < attest && attest < read
+    ) {
+        problems.push("jobs.publish: Gateway handoff must follow release signature and attestation verification, then verify the attached predicate".to_owned());
     }
 }
 

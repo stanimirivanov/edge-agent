@@ -252,3 +252,4 @@ How will the assumptions and consequences be verified?
 | [ADR-0138](0138-serve-the-scoped-browser-research-read.md) | Accepted | Serve the scoped browser Research read. |
 | [ADR-0139](0139-own-browser-sessions-in-the-gateway.md) | Accepted | Own browser sessions in the Gateway. |
 | [ADR-0140](0140-keep-the-gateway-browser-listener-on-pod-loopback.md) | Accepted | Keep the Gateway browser listener on pod loopback. |
+| [ADR-0141](0141-attest-the-gateway-deployment-handoff.md) | Accepted | Attest the Gateway deployment handoff. |

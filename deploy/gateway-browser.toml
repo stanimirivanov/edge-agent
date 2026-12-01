@@ -1,0 +1,81 @@
+profile = "browser-session"
+arguments = ["serve-browser"]
+readOnlyRootFilesystem = true
+allowPrivilegeEscalation = false
+dropCapabilities = ["ALL"]
+
+[listener]
+protocol = "http"
+bind = "loopback"
+addressEnvironment = "EDGEAGENT_GATEWAY_BROWSER_LISTEN"
+
+[proxy]
+placement = "gateway-pod"
+scheme = "https"
+sameOrigin = true
+originEnvironment = "EDGEAGENT_GATEWAY_BROWSER_ORIGIN"
+pathPrefix = "/browser/v1/"
+cache = false
+preserveCallbackQuery = true
+preserveMultipleSetCookieHeaders = true
+
+[sessions]
+replicas = 1
+storage = "process-memory"
+restartsRequireSignIn = true
+
+[configuration.fixed]
+EDGEAGENT_GATEWAY_BROWSER_AUTH_MODE = "session"
+EDGEAGENT_GATEWAY_BROWSER_RESEARCH_BINARY = "/edgeagent-owner/edgeagent-research"
+EDGEAGENT_GATEWAY_BROWSER_MARKET_DATA_BINARY = "/edgeagent-owner/edgeagent-market-data"
+
+[configuration]
+required = [
+    "EDGEAGENT_GATEWAY_BROWSER_ORIGIN",
+    "EDGEAGENT_GATEWAY_BROWSER_LISTEN",
+    "EDGEAGENT_GATEWAY_BROWSER_SCOPE",
+    "EDGEAGENT_GATEWAY_BROWSER_AUDIENCE",
+    "EDGEAGENT_GATEWAY_BROWSER_ISSUER",
+    "EDGEAGENT_GATEWAY_BROWSER_API_AUDIENCE",
+    "EDGEAGENT_GATEWAY_BROWSER_INTROSPECTION_URL",
+    "EDGEAGENT_GATEWAY_BROWSER_INTROSPECTION_CLIENT_ID",
+    "EDGEAGENT_GATEWAY_BROWSER_LOGIN_CLIENT_ID",
+    "EDGEAGENT_GATEWAY_BROWSER_SUBJECTS",
+    "EDGEAGENT_GATEWAY_PROJECTOR_URL",
+    "EDGEAGENT_GATEWAY_BROWSER_RESEARCH_SCHEMA",
+    "EDGEAGENT_GATEWAY_BROWSER_MARKET_DATA_ROOT",
+]
+secretReferences = [
+    "EDGEAGENT_GATEWAY_BROWSER_INTROSPECTION_CLIENT_SECRET",
+    "EDGEAGENT_GATEWAY_BROWSER_LOGIN_CLIENT_SECRET",
+    "EDGEAGENT_GATEWAY_BROWSER_RESEARCH_DATABASE_URL",
+    "EDGEAGENT_GATEWAY_BROWSER_MARKET_DATA_DATABASE_URL",
+]
+optional = ["EDGEAGENT_GATEWAY_BROWSER_INTROSPECTION_CA_PEM", "EDGEAGENT_GATEWAY_OTLP_ENDPOINT"]
+
+[dependencies.keycloak]
+scheme = "https"
+realm = "dedicated"
+clients = ["authorization-code-pkce", "token-introspection"]
+
+[dependencies.auditProjector]
+endpoint = "loopback-http"
+scope = "configured-research-scope"
+
+[dependencies.research]
+database = "loopback-postgresql"
+schema = "owner-prepared"
+grant = "current-browser-outcome"
+
+[dependencies.marketData]
+database = "loopback-postgresql"
+schema = "owner-prepared"
+review = "current-browser-outcome"
+rootEnvironment = "EDGEAGENT_GATEWAY_BROWSER_MARKET_DATA_ROOT"
+rootWritable = true
+
+[lifecycle]
+listenerReadiness = "pod-local-tcp"
+shutdownSignals = ["SIGTERM", "SIGINT"]
+shutdown = "graceful"
+runsMigrations = false
