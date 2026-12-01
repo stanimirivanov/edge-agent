@@ -1,5 +1,6 @@
 //! Explicit local Research composition; domain evaluation remains pure.
 #![forbid(unsafe_code)]
+pub mod browser_outcome;
 pub mod explanation_authority;
 mod explanation_collection;
 pub mod explanation_cuda;

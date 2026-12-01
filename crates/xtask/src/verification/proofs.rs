@@ -197,6 +197,7 @@ const RESEARCH_PROCESSES: Target = Target {
         "four_process_owner_history_shortfall_is_a_stable_abstention",
         "four_process_m05_promotion_policy_replay_and_configured_expiry",
         "explanation_authority_rechecks_marketdata_and_research_on_every_read",
+        "process_browser_outcome::research_browser_grants_and_marketdata_authority_are_current",
         "process_explanations::scheduled_fallback_queries_and_replay_preserve_original_artifact",
         "process_explanations::controlled_generation_queries_and_revocation_preserve_original_artifact",
         "process_explanations::controlled_injection_is_rejected_and_falls_back_through_queries",
@@ -1236,8 +1237,8 @@ mod tests {
             }
         }
         let inventory = ignored_inventory();
-        assert_eq!(inventory.len(), 195);
-        assert_eq!(inventory.iter().collect::<BTreeSet<_>>().len(), 195);
+        assert_eq!(inventory.len(), 196);
+        assert_eq!(inventory.iter().collect::<BTreeSet<_>>().len(), 196);
         let expected = inventory
             .into_iter()
             .filter(|identity| *identity != "messaging::tests::payload_decode_throughput_probe")

@@ -8,6 +8,8 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+pub mod research;
+
 /// Maximum canonical owner request size in bytes.
 pub const MAX_REQUEST_BYTES: usize = 2048;
 /// Maximum canonical single-read owner snapshot size in bytes.

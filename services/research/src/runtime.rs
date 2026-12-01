@@ -68,6 +68,8 @@ pub fn run(args: &[String]) -> Result {
                 | "offline-governance-retire"
                 | "offline-control"
                 | "offline-explanation-grant"
+                | "offline-browser-outcome-grant"
+                | "offline-browser-outcome-authorize"
                 | "offline-explanation-qualification"
                 | "offline-explanation-authority"
                 | "offline-experiment-ledger"
@@ -180,6 +182,9 @@ async fn execute(mode: &str) -> Result {
         // Compilation/readiness requires the explicitly prepared private completion schema.
         sqlx::query!("SELECT request_id FROM edgeagent_research_completions LIMIT 0").fetch_all(&pool).await?;
         let store=PostgresResearchStore::new(pool.clone());
+        if matches!(mode, "offline-browser-outcome-grant" | "offline-browser-outcome-authorize") {
+            return crate::browser_outcome::execute(mode, &scope, &store).await;
+        }
         if mode == "offline-explanation-replay" {
             use std::io::Write as _;
             let verified = tokio::time::timeout(Duration::from_secs(25),
