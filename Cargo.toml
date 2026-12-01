@@ -88,6 +88,7 @@ percent-encoding = { version = "=2.3.2", default-features = false }
 pulldown-cmark = { version = "=0.13.6", default-features = false }
 prost = { version = "=0.14.4", default-features = false, features = ["std"] }
 reqwest = { version = "=0.13.5", default-features = false }
+ring = { version = "=0.17.14", default-features = false, features = ["alloc"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "=0.8.5"
 httpdate = "=1.0.3"

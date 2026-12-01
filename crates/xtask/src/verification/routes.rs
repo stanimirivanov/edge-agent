@@ -401,13 +401,27 @@ const ROUTES: &[Route] = &[
     },
     Route {
         matcher: Matcher::Prefix("services/gateway/src/browser"),
-        guides: &["docs/development/browser-research-contract.md"],
-        checks: &["gateway-browser-runtime", "browser-research-contracts"],
+        guides: &[
+            "docs/development/browser-research-contract.md",
+            "docs/development/browser-sessions.md",
+        ],
+        checks: &[
+            "gateway-browser-runtime",
+            "browser-research-contracts",
+            "browser-session-contracts",
+        ],
     },
     Route {
         matcher: Matcher::Prefix("services/gateway/tests/browser"),
-        guides: &["docs/development/browser-research-contract.md"],
-        checks: &["gateway-browser-runtime", "browser-research-contracts"],
+        guides: &[
+            "docs/development/browser-research-contract.md",
+            "docs/development/browser-sessions.md",
+        ],
+        checks: &[
+            "gateway-browser-runtime",
+            "browser-research-contracts",
+            "browser-session-contracts",
+        ],
     },
     Route {
         matcher: Matcher::Prefix("services/gateway/"),
@@ -456,6 +470,16 @@ const ROUTES: &[Route] = &[
         matcher: Matcher::Prefix("crates/research-domain/"),
         guides: &["docs/development/research-evidence.md"],
         checks: &["research-evidence"],
+    },
+    Route {
+        matcher: Matcher::Prefix("crates/contracts/browser/session/"),
+        guides: &["docs/development/browser-sessions.md"],
+        checks: &["browser-session-contracts", "gateway-browser-runtime"],
+    },
+    Route {
+        matcher: Matcher::Exact("crates/event-spine-conformance/tests/browser_session_contract.rs"),
+        guides: &["docs/development/browser-sessions.md"],
+        checks: &["browser-session-contracts"],
     },
     Route {
         matcher: Matcher::Prefix("crates/contracts/browser/"),

@@ -13,7 +13,7 @@ use url::{Url, form_urlencoded};
 const ENDPOINT: &str = "EDGEAGENT_GATEWAY_BROWSER_INTROSPECTION_URL";
 const ISSUER: &str = "EDGEAGENT_GATEWAY_BROWSER_ISSUER";
 const AUDIENCE: &str = "EDGEAGENT_GATEWAY_BROWSER_API_AUDIENCE";
-const CLIENT_ID: &str = "EDGEAGENT_GATEWAY_BROWSER_INTROSPECTION_CLIENT_ID";
+pub(crate) const CLIENT_ID: &str = "EDGEAGENT_GATEWAY_BROWSER_INTROSPECTION_CLIENT_ID";
 const CLIENT_SECRET: &str = "EDGEAGENT_GATEWAY_BROWSER_INTROSPECTION_CLIENT_SECRET";
 const SUBJECTS: &str = "EDGEAGENT_GATEWAY_BROWSER_SUBJECTS";
 const CA_PEM: &str = "EDGEAGENT_GATEWAY_BROWSER_INTROSPECTION_CA_PEM";
@@ -53,6 +53,11 @@ impl Audience {
             Self::Many(audiences) => audiences.iter().any(|audience| audience == expected),
         }
     }
+}
+
+pub(crate) struct Verified {
+    pub(crate) subject: String,
+    pub(crate) expires: u64,
 }
 
 #[derive(Deserialize)]
@@ -103,6 +108,18 @@ impl Identity {
         })
     }
 
+    pub(crate) fn issuer(&self) -> &str {
+        &self.issuer
+    }
+
+    pub(crate) fn endpoint(&self) -> &Url {
+        &self.endpoint
+    }
+
+    pub(crate) fn http_client(&self) -> reqwest::Client {
+        self.client.clone()
+    }
+
     /// Authenticate a request afresh and sample time since the Unix epoch after introspection.
     ///
     /// # Errors
@@ -113,54 +130,39 @@ impl Identity {
         now: impl FnOnce() -> Option<Duration>,
     ) -> Result<(), IdentityError> {
         let token = bearer(headers).ok_or(IdentityError::Unauthenticated)?;
+        self.authenticate_token(token, now).await.map(|_| ())
+    }
+
+    pub(crate) async fn authenticate_token(
+        &self,
+        token: &str,
+        now: impl FnOnce() -> Option<Duration>,
+    ) -> Result<Verified, IdentityError> {
+        if !valid_access_token(token) {
+            return Err(IdentityError::Unauthenticated);
+        }
         let body = form_urlencoded::Serializer::new(String::new())
             .append_pair("token", token)
             .append_pair("token_type_hint", "access_token")
             .finish();
-        let mut response = self
+        let request = self
             .client
             .post(self.endpoint.clone())
             .basic_auth(&self.client_id, Some(&self.client_secret))
-            .header(header::ACCEPT, "application/json")
-            .header(header::ACCEPT_ENCODING, "identity")
-            .header(header::CACHE_CONTROL, "no-store")
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(body)
-            .send()
+            .body(body);
+        let body = bounded_json(request, MAX_INTROSPECTION_BYTES)
             .await
             .map_err(|_| IdentityError::Unavailable)?;
-        let content_type = response
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.split(';').next());
-        if response.status() != StatusCode::OK
-            || response.headers().contains_key(header::CONTENT_ENCODING)
-            || !content_type.is_some_and(|media_type| {
-                media_type.trim().eq_ignore_ascii_case("application/json")
-            })
-        {
-            return Err(IdentityError::Unavailable);
-        }
-        let mut body = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| IdentityError::Unavailable)?
-        {
-            if body.len() + chunk.len() > MAX_INTROSPECTION_BYTES {
-                return Err(IdentityError::Unavailable);
-            }
-            body.extend_from_slice(&chunk);
-        }
         let checked: Introspection =
             serde_json::from_slice(&body).map_err(|_| IdentityError::Unavailable)?;
         let now = now().ok_or(IdentityError::Unavailable)?.as_secs();
+        let expires = checked.exp.ok_or(IdentityError::Unauthenticated)?;
         if !checked.active
             || checked.iss.as_deref() != Some(&self.issuer)
             || checked.token_use.as_deref() != Some("access")
             || !checked.iat.is_some_and(|issued| issued <= now)
-            || !checked.exp.is_some_and(|expiry| now < expiry)
+            || now >= expires
             || checked.nbf.is_some_and(|starts| now < starts)
             || !checked
                 .aud
@@ -175,15 +177,15 @@ impl Identity {
         if !self.subjects.contains(&subject) {
             return Err(IdentityError::Forbidden);
         }
-        Ok(())
+        Ok(Verified { subject, expires })
     }
 }
 
-fn valid_text(value: &str) -> bool {
+pub(crate) fn valid_text(value: &str) -> bool {
     !value.trim().is_empty() && !value.chars().any(char::is_control)
 }
 
-fn https_url(value: &str) -> Option<Url> {
+pub(crate) fn https_url(value: &str) -> Option<Url> {
     let url = Url::parse(value).ok()?;
     (value.starts_with("https://")
         && !value.contains(|character: char| character.is_whitespace() || character == '\\')
@@ -247,13 +249,54 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
     let value = values.next()?.to_str().ok()?;
     let (scheme, token) = value.split_once(' ')?;
     let token = token.trim_start_matches(' ');
+    (values.next().is_none() && scheme.eq_ignore_ascii_case("bearer")).then_some(token)
+}
+
+fn valid_access_token(token: &str) -> bool {
     let unpadded = token.trim_end_matches('=');
-    (values.next().is_none()
-        && scheme.eq_ignore_ascii_case("bearer")
-        && !unpadded.is_empty()
+    !unpadded.is_empty()
         && token.len() <= MAX_TOKEN_BYTES
         && unpadded
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-._~+/".contains(&byte)))
-    .then_some(token)
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-._~+/".contains(&byte))
+}
+
+pub(crate) enum HttpError {
+    BadRequest,
+    Unavailable,
+}
+
+pub(crate) async fn bounded_json(
+    request: reqwest::RequestBuilder,
+    maximum: usize,
+) -> Result<Vec<u8>, HttpError> {
+    let mut response = request
+        .header(header::ACCEPT, "application/json")
+        .header(header::ACCEPT_ENCODING, "identity")
+        .header(header::CACHE_CONTROL, "no-store")
+        .send()
+        .await
+        .map_err(|_| HttpError::Unavailable)?;
+    if response.status() == StatusCode::BAD_REQUEST {
+        return Err(HttpError::BadRequest);
+    }
+    let content_type = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next());
+    if response.status() != StatusCode::OK
+        || response.headers().contains_key(header::CONTENT_ENCODING)
+        || !content_type.is_some_and(|value| value.trim().eq_ignore_ascii_case("application/json"))
+    {
+        return Err(HttpError::Unavailable);
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| HttpError::Unavailable)? {
+        if body.len() + chunk.len() > maximum {
+            return Err(HttpError::Unavailable);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }

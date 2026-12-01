@@ -264,3 +264,16 @@ feature unification, Serde checks response framing, and SHA-2 checks the
 prompt pin. All transport types stay inside the Research composition root.
 The model-neutral port and loopback protocol tests define the replacement
 boundary.
+
+Gateway browser sessions use the existing base64 0.23.1 and SHA-2 0.11.1
+pins for cookie and PKCE encoding and hashing. Gateway also directly pins
+the already locked ring 0.17.14 (Apache-2.0 AND ISC) with default features
+disabled and `alloc` for the maintained RS256 public-key signature verifier.
+The OIDC client option evaluated (openidconnect 4.1.0) unconditionally adds
+the RustCrypto RSA 0.9 series covered by RUSTSEC-2023-0071. Gateway's narrow
+Keycloak JWT and JWKS checks require no extra cryptographic dependency
+versions or advisory exception. Signature, key selection and OIDC claim
+checks stay behind the Gateway login boundary. Replacing the verifier or
+provider profile requires requalification through the synthetic HTTPS and
+pinned Keycloak browser proofs in
+[ADR-0139](../decisions/0139-own-browser-sessions-in-the-gateway.md).

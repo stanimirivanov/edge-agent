@@ -1,0 +1,554 @@
+{
+  "openapi": "3.1.2",
+  "info": {
+    "title": "EdgeAgent browser session",
+    "description": "Same-origin Gateway session controls. OAuth credentials stay on the Gateway or the identity provider.",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "paths": {
+    "/browser/v1/session": {
+      "get": {
+        "operationId": "readBrowserSession",
+        "summary": "Read the current Gateway session status",
+        "security": [
+          {
+            "GatewaySession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The browser session holds a freshly verified, mapped identity.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Authenticated"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unexpected input or a caller-supplied Authorization header.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is required for a missing, invalid, expired or signed-out session.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInRequired"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Gateway refuses access for the current identity or request origin.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDenied"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The Gateway cannot establish a trusted session decision.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Unavailable"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/browser/v1/session/sign-in": {
+      "get": {
+        "operationId": "startBrowserSignIn",
+        "summary": "Start an explicit sign-in at the configured issuer",
+        "description": "Navigate to this path from the browser. The redirect targets the dedicated issuer and the login-attempt cookie binds the return to this browser.",
+        "responses": {
+          "303": {
+            "description": "Continue to the configured identity provider.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Location": {
+                "$ref": "#/components/headers/IssuerLocation"
+              },
+              "Set-Cookie": {
+                "$ref": "#/components/headers/LoginCookie"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              }
+            }
+          },
+          "400": {
+            "description": "Unexpected input or a caller-supplied Authorization header.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequest"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Gateway refuses access for the current identity or request origin.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDenied"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The Gateway cannot establish a trusted session decision.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Unavailable"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/browser/v1/session/callback": {
+      "get": {
+        "operationId": "completeBrowserSignIn",
+        "summary": "Complete the browser-bound Authorization Code attempt",
+        "description": "Registered identity provider callback. Exactly one of code and error is required. Gateway verifies and consumes the original login attempt before issuing a session.",
+        "security": [
+          {
+            "GatewayLoginAttempt": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Original Gateway challenge for this attempt.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 43
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "description": "Single-use Authorization Code from the configured issuer.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 4096
+            }
+          },
+          {
+            "name": "iss",
+            "in": "query",
+            "description": "Exact issuer when supplied by the identity provider.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session_state",
+            "in": "query",
+            "description": "Optional identity-provider session identifier. Gateway does not use it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "description": "Identity-provider error for a refused sign-in.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error_description",
+            "in": "query",
+            "description": "Optional identity-provider description. It is not disclosed in the response.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error_uri",
+            "in": "query",
+            "description": "Optional identity-provider documentation URI. Gateway does not follow it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "The Gateway sets an opaque session cookie, clears the login-attempt cookie using a separate Set-Cookie field, and returns to Research.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Location": {
+                "$ref": "#/components/headers/ResearchLocation"
+              },
+              "Set-Cookie": {
+                "$ref": "#/components/headers/SessionCookie"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              }
+            }
+          },
+          "400": {
+            "description": "Unexpected input, a caller-supplied Authorization header or an invalid, expired, refused or replayed login attempt.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidCallback"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequest"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Gateway refuses access for the current identity or request origin.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDenied"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The Gateway cannot establish a trusted session decision.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Unavailable"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/browser/v1/session/sign-out": {
+      "post": {
+        "operationId": "endBrowserSession",
+        "summary": "End the Gateway session for this browser",
+        "description": "Idempotent local sign-out. The exact configured browser Origin is required. The issuer realm session remains available for a subsequent explicit sign-in.",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "description": "Exact configured HTTPS origin of the browser application.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {},
+          {
+            "GatewaySession": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Local session and pending sign-in end. Separate Set-Cookie fields clear both cookies.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Set-Cookie": {
+                "$ref": "#/components/headers/DeletedCookies"
+              }
+            }
+          },
+          "400": {
+            "description": "Unexpected input or a caller-supplied Authorization header.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequest"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Gateway refuses access for the current identity or request origin.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDenied"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The Gateway cannot establish a trusted session decision.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Unavailable"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "GatewaySession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-edgeagent_session"
+      },
+      "GatewayLoginAttempt": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-edgeagent_login"
+      }
+    },
+    "headers": {
+      "NoStore": {
+        "description": "Responses must prevent caching.",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "const": "no-store"
+        }
+      },
+      "NoReferrer": {
+        "description": "Redirects must suppress referrer disclosure.",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "const": "no-referrer"
+        }
+      },
+      "IssuerLocation": {
+        "description": "The HTTPS authorization endpoint from validated issuer metadata.",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ResearchLocation": {
+        "description": "The fixed same-origin return path.",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "const": "/research"
+        }
+      },
+      "LoginCookie": {
+        "description": "Opaque, short-lived __Host-edgeagent_login with Secure, HttpOnly, SameSite=Lax and Path=/.",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "SessionCookie": {
+        "description": "Opaque __Host-edgeagent_session with Secure, HttpOnly, SameSite=Lax and Path=/. Its Max-Age is bounded by the access-token expiry.",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "DeletedCookies": {
+        "description": "The __Host-edgeagent_session and __Host-edgeagent_login cookies, each emitted as a separate field with Max-Age=0.",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "schemas": {
+      "Authenticated": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "authenticated"
+          }
+        }
+      },
+      "SignInRequired": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "sign_in_required"
+          }
+        }
+      },
+      "AccessDenied": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "access_denied"
+          }
+        }
+      },
+      "InvalidRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "invalid_request"
+          }
+        }
+      },
+      "InvalidCallback": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "invalid_callback"
+          }
+        }
+      },
+      "Unavailable": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "unavailable"
+          }
+        }
+      }
+    }
+  }
+}

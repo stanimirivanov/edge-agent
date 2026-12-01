@@ -1,0 +1,6 @@
+{
+  "contract": "edgeagent.gateway.browser.session",
+  "version": "1.0.0",
+  "schema": "openapi.json",
+  "sha256": "1bb14cdfe26e91ae2ef580aefa56de3bf95a1bd52e4dff58a4036ee1d2a1f01e"
+}

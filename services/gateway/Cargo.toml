@@ -13,20 +13,22 @@ edgeagent-service-runtime.workspace = true
 edgeagent-telemetry = { workspace = true, features = ["otlp"] }
 
 axum.workspace = true
+base64.workspace = true
 nix.workspace = true
 reqwest = { workspace = true, features = ["rustls-no-provider"] }
+ring.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
 edgeagent-outbox-postgres.workspace = true
 edgeagent-research-application.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 sqlx.workspace = true
 tokio = { workspace = true, features = ["net", "io-util", "process", "time", "signal"] }
 url.workspace = true
 
 [dev-dependencies]
-base64.workspace = true
 futures-util.workspace = true
 rcgen.workspace = true
 tokio-rustls.workspace = true
