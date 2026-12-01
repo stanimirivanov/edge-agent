@@ -54,7 +54,10 @@ Only the browser receives the opaque session cookie. Both cookies use the
 `__Host-` prefix with `Secure`, `HttpOnly`, `SameSite=Lax`, and `Path=/`.
 A login attempt lasts up to three minutes. Each browser process holds up to
 256 attempts and 256 sessions and returns a bounded `503 unavailable` at
-capacity. A session is usable until its access token expires, the browser signs
+capacity. A completed attempt remains associated with its session until
+the attempt expires or the browser signs out. Its cookie expires independently
+so an earlier callback response cannot overwrite a newer attempt cookie.
+A session is usable until its access token expires, the browser signs
 out locally, or Gateway restarts. Protected HTTP requests verify access
 through fresh introspection, and a response is eligible only while the
 original session is current. The realm session stays available after local
@@ -84,6 +87,12 @@ HTTPS fixtures. Qualify the session profile separately with a real browser
 and a pinned isolated Keycloak realm using invented identities and outcomes.
 
 ### Isolated Keycloak browser qualification
+
+Test the runner's TLS and cleanup behavior without Docker.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/gateway_keycloak
+```
 
 Run from the backend repository root with Docker, OpenSSL, Python 3, Node.js,
 and the UI workspace's Playwright package and Chromium installed.

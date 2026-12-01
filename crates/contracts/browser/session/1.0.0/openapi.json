@@ -249,7 +249,7 @@
         ],
         "responses": {
           "303": {
-            "description": "The Gateway sets an opaque session cookie, clears the login-attempt cookie using a separate Set-Cookie field, and returns to Research.",
+            "description": "The Gateway consumes the login attempt, sets an opaque session cookie, and returns to Research. The login-attempt cookie expires independently or is cleared by sign-out.",
             "headers": {
               "Cache-Control": {
                 "$ref": "#/components/headers/NoStore"

@@ -1285,6 +1285,8 @@ pub(super) fn checks() -> Vec<Check> {
                         "session::session_consumes_only_the_originating_browser_callback_and_keeps_tokens_server_side",
                         "session::session_requires_explicit_browser_bound_sign_in",
                         "session::session_research_read_rechecks_disclosure_and_fences_expiry_and_sign_out",
+                        "session::session_sign_out_revokes_session_from_late_callback_response",
+                        "session::session_superseded_callback_preserves_newer_attempt_cookie",
                     ],
                     ignored: false,
                 });

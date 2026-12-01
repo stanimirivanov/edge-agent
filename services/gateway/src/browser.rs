@@ -156,9 +156,25 @@ fn refusal(status: StatusCode, reason: &str) -> Response {
     reply(status, json!({"status": reason}))
 }
 
-enum Unavailable {
+pub(crate) fn origin_allowed(headers: &HeaderMap, expected: &str, required: bool) -> bool {
+    let mut origin = headers.get_all(header::ORIGIN).iter();
+    origin
+        .next()
+        .map_or(!required, |value| value.as_bytes() == expected.as_bytes())
+        && origin.next().is_none()
+}
+
+pub(crate) enum Unavailable {
     Capacity,
+    SessionConfiguration,
+    Discovery,
+    Exchange,
+    SigningKeys,
     Introspection,
+    Store,
+    Clock,
+    Entropy,
+    Redirect,
     Projection,
     Owner,
     Expiry,
@@ -166,10 +182,18 @@ enum Unavailable {
 }
 
 impl Unavailable {
-    fn response(self) -> Response {
+    pub(crate) fn log(self) {
         let category = match self {
             Self::Capacity => "capacity",
+            Self::SessionConfiguration => "session_configuration",
+            Self::Discovery => "discovery",
+            Self::Exchange => "exchange",
+            Self::SigningKeys => "signing_keys",
             Self::Introspection => "introspection",
+            Self::Store => "store",
+            Self::Clock => "clock",
+            Self::Entropy => "entropy",
+            Self::Redirect => "redirect",
             Self::Projection => "projection",
             Self::Owner => "owner",
             Self::Expiry => "expiry",
@@ -179,8 +203,17 @@ impl Unavailable {
             std::io::stderr(),
             "gateway browser unavailable category={category}"
         );
+    }
+
+    fn response(self) -> Response {
+        self.log();
         refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable")
     }
+}
+
+enum ReadRefusal {
+    Forbidden,
+    Unavailable(Unavailable),
 }
 
 async fn outcome(
@@ -198,59 +231,70 @@ async fn outcome(
     if state.session.is_some() && headers.contains_key(header::AUTHORIZATION) {
         return refusal(StatusCode::BAD_REQUEST, "invalid_request");
     }
-    let mut origin = headers.get_all(header::ORIGIN).iter();
-    if origin
-        .next()
-        .is_some_and(|value| value.as_bytes() != state.origin.as_bytes())
-        || origin.next().is_some()
-    {
+    if !origin_allowed(&headers, &state.origin, false) {
         return refusal(StatusCode::FORBIDDEN, "forbidden");
     }
     let Ok(_slot) = state.slots.try_acquire() else {
         return Unavailable::Capacity.response();
     };
-    tokio::time::timeout(Duration::from_secs(30), async {
-        let checked = if let Some(session) = &state.session {
-            match session
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let checked = tokio::time::timeout_at(deadline, async {
+        if let Some(session) = &state.session {
+            session
                 .authenticate(&state.identity, &headers, state.now.as_ref())
                 .await
-            {
-                Ok(checked) => Some((session, checked)),
-                Err(error) => return session_refusal(error),
-            }
+                .map(|checked| Some((session, checked)))
+                .map_err(session_refusal)
         } else {
-            if let Err(error) = state
+            state
                 .identity
                 .authenticate(&headers, state.now.as_ref())
                 .await
-            {
-                return bearer_refusal(error);
-            }
-            None
-        };
-        let Ok(projected) = state.projector.browser_outcome(&state.scope, &id).await else {
-            return Unavailable::Projection.response();
-        };
-        match state.owner.authorize(projected.subject.clone()).await {
-            Ok(()) => {}
-            Err(OwnerRefusal::Denied) => return refusal(StatusCode::FORBIDDEN, "forbidden"),
-            Err(OwnerRefusal::Unavailable) => return Unavailable::Owner.response(),
+                .map(|()| None)
+                .map_err(bearer_refusal)
         }
-        let build = |now| {
+    })
+    .await;
+    let checked = match checked {
+        Ok(Ok(checked)) => checked,
+        Ok(Err(response)) => return response,
+        Err(_) => return Unavailable::Deadline.response(),
+    };
+
+    let result = tokio::time::timeout_at(deadline, async {
+        let projected = state
+            .projector
+            .browser_outcome(&state.scope, &id)
+            .await
+            .map_err(|_| ReadRefusal::Unavailable(Unavailable::Projection))?;
+        state
+            .owner
+            .authorize(projected.subject.clone())
+            .await
+            .map_err(|error| match error {
+                OwnerRefusal::Denied => ReadRefusal::Forbidden,
+                OwnerRefusal::Unavailable => ReadRefusal::Unavailable(Unavailable::Owner),
+            })?;
+        Ok(projected)
+    })
+    .await;
+    let build = |now| match result {
+        Err(_) => Unavailable::Deadline.response(),
+        Ok(Err(ReadRefusal::Forbidden)) => refusal(StatusCode::FORBIDDEN, "forbidden"),
+        Ok(Err(ReadRefusal::Unavailable(category))) => category.response(),
+        Ok(Ok(projected)) => {
             if projected.ensure_fresh(|| now).is_err() {
                 return Unavailable::Expiry.response();
             }
             reply(projected.status, projected.body)
-        };
-        match checked {
-            Some((session, checked)) => session
-                .respond(&checked, state.now.as_ref(), |now| build(Some(now)))
-                .unwrap_or_else(session_refusal),
-            None => build((state.now)()),
         }
-    })
-    .await
-    .unwrap_or_else(|_| Unavailable::Deadline.response())
+    };
+    match checked {
+        Some((session, checked)) => session
+            .respond(&checked, state.now.as_ref(), |now| build(Some(now)))
+            .unwrap_or_else(session_refusal),
+        None => build((state.now)()),
+    }
 }
 
 fn bearer_refusal(error: IdentityError) -> Response {
@@ -272,6 +316,6 @@ fn session_refusal(error: SessionError) -> Response {
     match error {
         SessionError::SignInRequired => refusal(StatusCode::UNAUTHORIZED, "unauthenticated"),
         SessionError::Denied => refusal(StatusCode::FORBIDDEN, "forbidden"),
-        SessionError::Unavailable => Unavailable::Introspection.response(),
+        SessionError::Unavailable(category) => category.response(),
     }
 }

@@ -96,6 +96,21 @@ def projector(artifact):
     return ThreadingHTTPServer(("127.0.0.1", 0), Projector)
 
 
+class BrowserEdgeServer(ThreadingHTTPServer):
+    def __init__(self, address, handler):
+        self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        super().__init__(address, handler)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            request.settimeout(5)
+            connection = self.tls.wrap_socket(request, server_side=True)
+        except OSError:
+            self.shutdown_request(request)
+            return
+        super().process_request_thread(connection, client_address)
+
+
 def browser_edge(gateway_address):
     class Edge(FixtureHandler):
         def do_GET(self):
@@ -138,7 +153,7 @@ def browser_edge(gateway_address):
             finally:
                 client.close()
 
-    return ThreadingHTTPServer(("127.0.0.1", 0), Edge)
+    return BrowserEdgeServer(("127.0.0.1", 0), Edge)
 
 
 @contextmanager
@@ -151,6 +166,27 @@ def serving(server):
         server.shutdown()
         server.server_close()
         worker.join(timeout=5)
+
+
+@contextmanager
+def provider_fixture(front_port):
+    directory = start("127.0.0.1", front_port, free_port(), 45)
+    primary = None
+    try:
+        yield directory / "fixture.json"
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        try:
+            stop(directory)
+            for name in ("ca.pem", "localhost.pem", ".gateway631-fixture"):
+                (directory / name).unlink(missing_ok=True)
+            directory.rmdir()
+        except (Exception, KeyboardInterrupt) as error:
+            if primary is None:
+                raise
+            primary.add_note(f"Fixture teardown failed: {error}")
 
 
 @contextmanager
@@ -233,31 +269,20 @@ def main():
         with socket.socket() as reserve:
             reserve.bind(("127.0.0.1", 0))
             gateway_addr = reserve.getsockname()
-        projection = projector(record)
-        edge = browser_edge(gateway_addr)
-        provider_port = free_port()
-        provider_dir = start("127.0.0.1", edge.server_port, provider_port, 45)
-        try:
-            fixture_file = provider_dir / "fixture.json"
-            fixture = json.loads(fixture_file.read_bytes())
-            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            tls.load_cert_chain(fixture["tls_cert_file"], fixture["tls_key_file"])
-            edge.socket = tls.wrap_socket(edge.socket, server_side=True)
-            env = profile(fixture, gateway_addr, projection, owner, scratch)
-            with serving(projection), serving(edge), gateway(
-                args.gateway_binary.resolve(), gateway_addr, env, scratch,
-            ):
-                return subprocess.run(
-                    ["node", HERE / "browser.mjs", args.playwright_module.resolve(),
-                     fixture_file, scratch],
-                    env={**os.environ, "TMPDIR": str(scratch)},
-                    timeout=125, check=False,
-                ).returncode
-        finally:
-            stop(provider_dir)
-            for name in ("ca.pem", "localhost.pem", ".gateway631-fixture"):
-                (provider_dir / name).unlink(missing_ok=True)
-            provider_dir.rmdir()
+        with projector(record) as projection, browser_edge(gateway_addr) as edge:
+            with provider_fixture(edge.server_port) as fixture_file:
+                fixture = json.loads(fixture_file.read_bytes())
+                edge.tls.load_cert_chain(fixture["tls_cert_file"], fixture["tls_key_file"])
+                env = profile(fixture, gateway_addr, projection, owner, scratch)
+                with serving(projection), serving(edge), gateway(
+                    args.gateway_binary.resolve(), gateway_addr, env, scratch,
+                ):
+                    return subprocess.run(
+                        ["node", HERE / "browser.mjs", args.playwright_module.resolve(),
+                         fixture_file, scratch],
+                        env={**os.environ, "TMPDIR": str(scratch)},
+                        timeout=125, check=False,
+                    ).returncode
 
 
 if __name__ == "__main__":

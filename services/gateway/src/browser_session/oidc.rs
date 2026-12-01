@@ -1,14 +1,15 @@
 //! Dedicated Keycloak realm transport and Authorization Code grant.
 
-use crate::browser_identity::{
-    CLIENT_ID, HttpError, Identity, bounded_json, https_url, valid_text,
+use crate::{
+    browser::Unavailable,
+    browser_identity::{CLIENT_ID, HttpError, Identity, bounded_json, https_url, valid_text},
 };
 use axum::http::header;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::time::Duration;
+use std::{fmt, time::Duration};
 use url::{Url, form_urlencoded};
 
 const LOGIN_CLIENT_ID: &str = "EDGEAGENT_GATEWAY_BROWSER_LOGIN_CLIENT_ID";
@@ -50,14 +51,30 @@ struct TokenResponse {
     id_token: String,
 }
 
+impl fmt::Debug for TokenResponse {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("TokenResponse")
+            .finish_non_exhaustive()
+    }
+}
+
 pub(super) struct LoginIdentity {
     pub(super) subject: String,
     pub(super) access_token: String,
 }
 
+impl fmt::Debug for LoginIdentity {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("LoginIdentity")
+            .finish_non_exhaustive()
+    }
+}
+
 pub(super) enum ExchangeError {
     Invalid,
-    Unavailable,
+    Unavailable(Unavailable),
 }
 
 #[derive(Deserialize)]
@@ -238,10 +255,10 @@ impl Oidc {
             .await
             .map_err(|error| match error {
                 HttpError::BadRequest => ExchangeError::Invalid,
-                HttpError::Unavailable => ExchangeError::Unavailable,
+                HttpError::Unavailable => ExchangeError::Unavailable(Unavailable::Exchange),
             })?;
-        let response: TokenResponse =
-            serde_json::from_slice(&bytes).map_err(|_| ExchangeError::Unavailable)?;
+        let response: TokenResponse = serde_json::from_slice(&bytes)
+            .map_err(|_| ExchangeError::Unavailable(Unavailable::Exchange))?;
         if !response.token_type.eq_ignore_ascii_case("Bearer") {
             return Err(ExchangeError::Invalid);
         }
@@ -249,11 +266,13 @@ impl Oidc {
         let request = self.http.get(endpoints.jwks);
         let bytes = bounded_json(request, MAX_METADATA_BYTES)
             .await
-            .map_err(|_| ExchangeError::Unavailable)?;
-        let keys: KeySet =
-            serde_json::from_slice(&bytes).map_err(|_| ExchangeError::Unavailable)?;
+            .map_err(|_| ExchangeError::Unavailable(Unavailable::SigningKeys))?;
+        let keys: KeySet = serde_json::from_slice(&bytes)
+            .map_err(|_| ExchangeError::Unavailable(Unavailable::SigningKeys))?;
         let claims = verify_id_token(&response.id_token, keys).ok_or(ExchangeError::Invalid)?;
-        let now = now().ok_or(ExchangeError::Unavailable)?.as_secs();
+        let now = now()
+            .ok_or(ExchangeError::Unavailable(Unavailable::Clock))?
+            .as_secs();
         if claims.iss != self.issuer()
             || !claims.aud.is_only(&self.client_id)
             || claims
@@ -320,4 +339,25 @@ fn verify_id_token(token: &str, keys: KeySet) -> Option<IdClaims> {
         )
         .ok()?;
     serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LoginIdentity, TokenResponse};
+
+    #[test]
+    fn provider_token_debug_redacts_credentials_and_private_identity() {
+        let id_token_bytes = b"synthetic-private-id-token";
+        let response = TokenResponse {
+            token_type: "Bearer".into(),
+            access_token: "synthetic-private-access-token".into(),
+            id_token: String::from_utf8_lossy(id_token_bytes).into_owned(),
+        };
+        assert_eq!(format!("{response:?}"), "TokenResponse { .. }");
+        let identity = LoginIdentity {
+            subject: "synthetic-private-subject".into(),
+            access_token: response.access_token,
+        };
+        assert_eq!(format!("{identity:?}"), "LoginIdentity { .. }");
+    }
 }

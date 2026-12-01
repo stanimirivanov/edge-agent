@@ -34,8 +34,10 @@ configured realm. The callback is registered to the exact browser origin and
 always returns to the fixed Research path.
 
 Store random login state, nonce, PKCE verifier and browser-bound attempt ID for
-three minutes at most. Consume a matched attempt once before exchange. Verify
-the signed Keycloak ID token using a unique RSA signing key from realm JWKS.
+three minutes at most. Consume a matched attempt once before exchange. Retain
+its association with the issued session until the attempt expires or local
+sign-out, including when the sign-out request carries only the attempt cookie.
+Verify the signed Keycloak ID token using a unique RSA signing key from realm JWKS.
 Check the algorithm, issuer, exact client audience, authorized party if supplied,
 time, subject, nonce, and access-token hash if supplied. Authenticate the access
 token with a distinct confidential introspection client. Require the exact ID

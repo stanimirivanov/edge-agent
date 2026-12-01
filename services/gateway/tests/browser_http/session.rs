@@ -210,6 +210,7 @@ async fn session_requires_explicit_browser_bound_sign_in() -> TestResult {
 }
 
 const SIGN_OUT: &str = "/browser/v1/session/sign-out";
+const LOGIN_COOKIE: &str = "__Host-edgeagent_login";
 const ID_COOKIE: &str = "__Host-edgeagent_session";
 const ACCESS_TOKEN: &str = "invented-provider-access";
 const REFRESH_TOKEN: &str = "invented-provider-refresh";
@@ -222,6 +223,8 @@ struct OidcFixture {
     challenge: Mutex<String>,
     exchanges: AtomicUsize,
     introspections: AtomicUsize,
+    exchange_arrived: Notify,
+    continue_exchange: Notify,
 }
 
 impl OidcFixture {
@@ -238,6 +241,8 @@ impl OidcFixture {
             challenge: Mutex::default(),
             exchanges: AtomicUsize::new(0),
             introspections: AtomicUsize::new(0),
+            exchange_arrived: Notify::new(),
+            continue_exchange: Notify::new(),
         }))
     }
 
@@ -256,12 +261,17 @@ impl OidcFixture {
                 }]}))
             }))
             .route("/token", post(move |headers: HeaderMap, body: Bytes| async move {
-                let response = token.exchange(&headers, &body).map(json_response);
-                if let Ok(response) = response {
-                    response.into_response()
-                } else {
-                    StatusCode::BAD_REQUEST.into_response()
+                let response = token.exchange(&headers, &body).map_or_else(
+                    |_| StatusCode::BAD_REQUEST.into_response(),
+                    |body| json_response(body).into_response(),
+                );
+                if url::form_urlencoded::parse(&body)
+                    .any(|(key, value)| key == "code" && value == "delayed")
+                {
+                    token.exchange_arrived.notify_one();
+                    token.continue_exchange.notified().await;
                 }
+                response
             }))
             .route("/introspect", post(move |headers: HeaderMap, body: Bytes| async move {
                 introspection.introspections.fetch_add(1, Ordering::SeqCst);
@@ -380,7 +390,15 @@ struct Login {
 
 impl Login {
     async fn start(app: &SessionGateway, fixture: &OidcFixture) -> TestResult<Self> {
-        let (headers, _) = app.gateway.request("GET", SIGN_IN, "").await?;
+        Self::start_with_cookie(app, fixture, "").await
+    }
+
+    async fn start_with_cookie(
+        app: &SessionGateway,
+        fixture: &OidcFixture,
+        incoming_cookie: &str,
+    ) -> TestResult<Self> {
+        let (headers, _) = app.gateway.request("GET", SIGN_IN, incoming_cookie).await?;
         let cookie = response_header(&headers, "set-cookie")?
             .split(';')
             .next()
@@ -460,6 +478,7 @@ async fn session_consumes_only_the_originating_browser_callback_and_keeps_tokens
         .await?;
     assert!(headers.starts_with("HTTP/1.1 303 "), "{headers} {body:?}");
     assert!(body.is_empty());
+    assert!(!headers.contains(LOGIN_COOKIE), "{headers}");
     assert_eq!(response_header(&headers, "location")?, "/research");
     assert_eq!(response_header(&headers, "referrer-policy")?, "no-referrer");
     let cookie = response_header(&headers, "set-cookie")?;
@@ -533,6 +552,69 @@ async fn session_callback_refuses_untrusted_id_and_access_tokens() -> TestResult
     }
     assert_eq!(fixture.exchanges.load(Ordering::SeqCst), 14);
     assert_eq!(fixture.introspections.load(Ordering::SeqCst), 6);
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_sign_out_revokes_session_from_late_callback_response() -> TestResult {
+    let fixture = OidcFixture::new()?;
+    let app = SessionGateway::start(fixture.router(), "late-callback").await?;
+    let login = Login::start(&app, &fixture).await?;
+    let late_cookie = login.finish(&app).await?;
+    // The browser dispatched sign-out before receiving the callback's Set-Cookie.
+    let (headers, body) = app
+        .gateway
+        .request(
+            "POST",
+            SIGN_OUT,
+            &format!("{}Origin: {ORIGIN}\r\n", login.cookie_header()),
+        )
+        .await?;
+    assert!(headers.starts_with("HTTP/1.1 204 "), "{headers}");
+    assert!(body.is_empty());
+    expect(
+        app.gateway.request("GET", SESSION, &late_cookie).await?,
+        401,
+        json!({"status":"sign_in_required"}),
+    )?;
+    expect(
+        app.gateway.request("GET", PATH, &late_cookie).await?,
+        401,
+        json!({"status":"unauthenticated"}),
+    )?;
+    assert_eq!(fixture.introspections.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_superseded_callback_preserves_newer_attempt_cookie() -> TestResult {
+    let fixture = OidcFixture::new()?;
+    let app = SessionGateway::start(fixture.router(), "superseded-callback").await?;
+    let old = Login::start(&app, &fixture).await?;
+    let callback = old.callback("delayed");
+    let old_cookie = old.cookie_header();
+    let replace_attempt = async {
+        fixture.exchange_arrived.notified().await;
+        let newer = Login::start_with_cookie(&app, &fixture, &old_cookie).await;
+        fixture.continue_exchange.notify_one();
+        newer
+    };
+    let (stale, newer) = tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::join!(
+            app.gateway.request("GET", &callback, &old_cookie),
+            replace_attempt,
+        )
+    })
+    .await?;
+    let stale = stale?;
+    assert!(!stale.0.contains(LOGIN_COOKIE), "{}", stale.0);
+    expect(stale, 400, json!({"status":"invalid_callback"}))?;
+    let cookie = newer?.finish(&app).await?;
+    expect(
+        app.gateway.request("GET", SESSION, &cookie).await?,
+        200,
+        json!({"status":"authenticated"}),
+    )?;
     Ok(())
 }
 
@@ -647,13 +729,16 @@ async fn session_research_read_rechecks_disclosure_and_fences_expiry_and_sign_ou
     pause.store(1, Ordering::SeqCst);
     let expired = async {
         arrived.notified().await;
+        let denied = fs::remove_file(&allowed);
         app.clock.store(NOW_MS + 30_000, Ordering::SeqCst);
         continue_read.notify_one();
+        denied
     };
-    let (read, ()) = tokio::time::timeout(Duration::from_secs(8), async {
+    let (read, denied) = tokio::time::timeout(Duration::from_secs(8), async {
         tokio::join!(app.gateway.request("GET", PATH, &cookie), expired)
     })
     .await?;
+    denied?;
     expect(read?, 401, json!({"status":"unauthenticated"}))?;
     expect(
         app.gateway.request("GET", SESSION, &cookie).await?,
@@ -662,6 +747,7 @@ async fn session_research_read_rechecks_disclosure_and_fences_expiry_and_sign_ou
     )?;
     assert_eq!(oidc.introspections.load(Ordering::SeqCst), 4);
 
+    fs::write(&allowed, &reviewed)?;
     app.clock.store(NOW_MS, Ordering::SeqCst);
     let cookie = Login::start(&app, &oidc).await?.finish(&app).await?;
     let fresh_process = SessionGateway::server(&app.profile, app.clock.clone()).await?;

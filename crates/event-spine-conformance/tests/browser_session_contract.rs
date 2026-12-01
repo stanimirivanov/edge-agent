@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 const SCHEMA: &[u8] = include_bytes!("../../contracts/browser/session/1.0.0/openapi.json");
 const MANIFEST: &[u8] = include_bytes!("../../contracts/browser/session/1.0.0/manifest.json");
-const PUBLISHED_SHA256: &str = "1bb14cdfe26e91ae2ef580aefa56de3bf95a1bd52e4dff58a4036ee1d2a1f01e";
+const PUBLISHED_SHA256: &str = "bc6ffe4232dbfeda02151dafd5e07aa58cd6313d92142c94a07b1d901bfb2458";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

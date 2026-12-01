@@ -144,28 +144,55 @@ def make_realm(fixture, access_token_seconds):
     }
 
 
-def stop(directory):
+def record_startup_logs(directory, container_id):
+    try:
+        logs = run("docker", "logs", container_id, capture_output=True, timeout=15)
+        (directory / "startup.log").write_text(logs.stdout + logs.stderr)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        pass
+
+
+def stop(directory, *, retain_startup_logs=False):
     marker = directory / MARKER
     if not directory.name.startswith(RUN_PREFIX) or not marker.is_file():
         raise ValueError("Choose a run directory created by this fixture script")
     if marker.read_text().strip() != str(directory):
         raise ValueError("Fixture directory does not match its marker")
-    id_path = directory / "container-id"
-    if id_path.is_file():
-        container_id = id_path.read_text().strip()
-        label = run(
-            "docker", "inspect", "--format", '{{index .Config.Labels "gateway631-fixture"}}',
-            container_id, capture_output=True,
-        ).stdout.strip()
-        if label != str(directory):
-            raise RuntimeError("Container does not belong to this fixture directory")
-        run("docker", "rm", "-f", "-v", container_id, capture_output=True)
-        id_path.unlink()
-    for item in (
-        f"{REALM}-realm.json", "localhost.key", "fixture.json",
-        "ca.key", "localhost.csr", "localhost.ext", "ca.srl",
-    ):
-        (directory / item).unlink(missing_ok=True)
+    primary = None
+    try:
+        id_path = directory / "container-id"
+        if id_path.is_file():
+            container_id = id_path.read_text().strip()
+            label = run(
+                "docker", "inspect", "--format", '{{index .Config.Labels "gateway631-fixture"}}',
+                container_id, capture_output=True,
+            ).stdout.strip()
+            if label != str(directory):
+                raise RuntimeError("Container does not belong to this fixture directory")
+            try:
+                if retain_startup_logs:
+                    record_startup_logs(directory, container_id)
+            finally:
+                run("docker", "rm", "-f", "-v", container_id, capture_output=True)
+                id_path.unlink()
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        errors = []
+        for item in (
+            f"{REALM}-realm.json", "localhost.key", "fixture.json",
+            "ca.key", "localhost.csr", "localhost.ext", "ca.srl",
+        ):
+            try:
+                (directory / item).unlink(missing_ok=True)
+            except OSError as error:
+                errors.append(error)
+        if errors:
+            if primary is None:
+                raise ExceptionGroup("Could not remove fixture credentials", errors)
+            for error in errors:
+                primary.add_note(f"Could not remove fixture credential file: {error}")
 
 
 def start(front_host, front_port, keycloak_port, access_token_seconds):
@@ -229,15 +256,14 @@ def start(front_host, front_port, keycloak_port, access_token_seconds):
             except OSError:
                 time.sleep(1)
         raise RuntimeError("Keycloak did not become ready in 90 seconds")
-    except (Exception, KeyboardInterrupt):
-        if (directory / "container-id").exists():
-            logs = subprocess.run(
-                ["docker", "logs", container_name],
-                capture_output=True, text=True, timeout=15,
-            )
-            (directory / "startup.log").write_text(logs.stdout + logs.stderr)
-        stop(directory)
-        raise RuntimeError(f"Fixture startup failed. Local run directory is {directory}") from None
+    except (Exception, KeyboardInterrupt) as primary:
+        try:
+            stop(directory, retain_startup_logs=True)
+        except (Exception, KeyboardInterrupt) as error:
+            primary.add_note(f"Fixture cleanup failed: {error}")
+        if isinstance(primary, KeyboardInterrupt):
+            raise
+        raise RuntimeError(f"Fixture startup failed. Local run directory is {directory}") from primary
 
 
 def main():

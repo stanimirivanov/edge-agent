@@ -3,7 +3,7 @@
 mod oidc;
 
 use crate::{
-    browser::BrowserState,
+    browser::{BrowserState, Unavailable, origin_allowed},
     browser_identity::{Identity, IdentityError},
 };
 use axum::{
@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
     collections::HashMap,
+    fmt,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -51,8 +52,9 @@ struct Store {
 
 struct Attempt {
     expires: u64,
-    // Keep an in-flight marker until issuance so logout can cancel the exchange.
     pending: Option<PendingAttempt>,
+    // Logout may still carry the attempt cookie after the session is issued.
+    issued_session: Option<String>,
 }
 
 struct PendingAttempt {
@@ -68,6 +70,12 @@ struct Credential {
     expires: u64,
 }
 
+impl fmt::Debug for Credential {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Credential").finish_non_exhaustive()
+    }
+}
+
 pub(crate) struct CheckedSession<'a> {
     id: &'a str,
     credential: Arc<Credential>,
@@ -79,16 +87,15 @@ impl From<IdentityError> for SessionError {
         match error {
             IdentityError::Unauthenticated => Self::SignInRequired,
             IdentityError::Forbidden => Self::Denied,
-            IdentityError::Unavailable => Self::Unavailable,
+            IdentityError::Unavailable => Self::Unavailable(Unavailable::Introspection),
         }
     }
 }
 
-#[derive(Debug)]
 pub(crate) enum SessionError {
     SignInRequired,
     Denied,
-    Unavailable,
+    Unavailable(Unavailable),
 }
 
 impl SessionError {
@@ -96,7 +103,7 @@ impl SessionError {
         match self {
             Self::SignInRequired => json_status(StatusCode::UNAUTHORIZED, "sign_in_required"),
             Self::Denied => json_status(StatusCode::FORBIDDEN, "access_denied"),
-            Self::Unavailable => unavailable(),
+            Self::Unavailable(category) => unavailable(category),
         }
     }
 }
@@ -130,8 +137,11 @@ impl BrowserSession {
     ) -> Result<CheckedSession<'a>, SessionError> {
         let id = cookie(headers, SESSION_COOKIE).ok_or(SessionError::SignInRequired)?;
         let credential = {
-            let mut store = self.store.lock().map_err(|_| SessionError::Unavailable)?;
-            store.prune(now().ok_or(SessionError::Unavailable)?);
+            let mut store = self
+                .store
+                .lock()
+                .map_err(|_| SessionError::Unavailable(Unavailable::Store))?;
+            store.prune(now().ok_or(SessionError::Unavailable(Unavailable::Clock))?);
             store
                 .sessions
                 .get(id)
@@ -159,8 +169,11 @@ impl BrowserSession {
         response: impl FnOnce(Duration) -> Response,
     ) -> Result<Response, SessionError> {
         // Serialize response construction with sign-out and sample expiry at that point.
-        let store = self.store.lock().map_err(|_| SessionError::Unavailable)?;
-        let now = now().ok_or(SessionError::Unavailable)?;
+        let store = self
+            .store
+            .lock()
+            .map_err(|_| SessionError::Unavailable(Unavailable::Store))?;
+        let now = now().ok_or(SessionError::Unavailable(Unavailable::Clock))?;
         if now.as_secs() >= checked.expires
             || !store
                 .sessions
@@ -190,14 +203,6 @@ async fn method_not_allowed() -> Response {
         .into_response()
 }
 
-fn origin_allowed(headers: &HeaderMap, expected: &str, required: bool) -> bool {
-    let mut origin = headers.get_all(header::ORIGIN).iter();
-    origin
-        .next()
-        .map_or(!required, |value| value.as_bytes() == expected.as_bytes())
-        && origin.next().is_none()
-}
-
 fn check_request(
     state: &BrowserState,
     uri: &Uri,
@@ -219,10 +224,10 @@ async fn status(State(state): State<Arc<BrowserState>>, uri: Uri, headers: Heade
         return refusal;
     }
     let Some(session) = &state.session else {
-        return unavailable();
+        return unavailable(Unavailable::SessionConfiguration);
     };
     let Ok(_slot) = state.slots.try_acquire() else {
-        return unavailable();
+        return unavailable(Unavailable::Capacity);
     };
     let checked = match session
         .authenticate(&state.identity, &headers, state.now.as_ref())
@@ -243,33 +248,41 @@ async fn sign_in(State(state): State<Arc<BrowserState>>, uri: Uri, headers: Head
         return refusal;
     }
     let Some(session) = &state.session else {
-        return unavailable();
+        return unavailable(Unavailable::SessionConfiguration);
     };
     let Ok(_slot) = state.slots.try_acquire() else {
-        return unavailable();
+        return unavailable(Unavailable::Capacity);
     };
     let Some(endpoints) = session.provider.discover().await else {
-        return unavailable();
+        return unavailable(Unavailable::Discovery);
     };
     let (Some(id), Some(csrf), Some(nonce), Some(verifier)) =
         (random_id(), random_id(), random_id(), random_id())
     else {
-        return unavailable();
+        return unavailable(Unavailable::Entropy);
     };
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let location =
         session
             .provider
             .authorize_url(endpoints.authorization.clone(), &csrf, &nonce, &challenge);
-    let (Ok(mut store), Some(now)) = (session.store.lock(), (state.now)()) else {
-        return unavailable();
+    let Ok(mut store) = session.store.lock() else {
+        return unavailable(Unavailable::Store);
+    };
+    let Some(now) = (state.now)() else {
+        return unavailable(Unavailable::Clock);
     };
     store.prune(now);
-    if let Some(previous) = cookie(&headers, ATTEMPT_COOKIE) {
+    if let Some(previous) = cookie(&headers, ATTEMPT_COOKIE)
+        && store
+            .attempts
+            .get(previous)
+            .is_some_and(|attempt| attempt.issued_session.is_none())
+    {
         store.attempts.remove(previous);
     }
     if store.attempts.len() >= MAX_ATTEMPTS || store.attempts.contains_key(&id) {
-        return unavailable();
+        return unavailable(Unavailable::Capacity);
     }
     store.attempts.insert(
         id.clone(),
@@ -281,6 +294,7 @@ async fn sign_in(State(state): State<Arc<BrowserState>>, uri: Uri, headers: Head
                 verifier,
                 endpoints,
             }),
+            issued_session: None,
         },
     );
     redirect(location.as_str(), &[(ATTEMPT_COOKIE, &id, ATTEMPT_SECONDS)])
@@ -339,7 +353,7 @@ async fn callback(
         return refusal;
     }
     let Some(session) = &state.session else {
-        return unavailable();
+        return unavailable(Unavailable::SessionConfiguration);
     };
     let (Some(id), Some(query)) = (
         cookie(&headers, ATTEMPT_COOKIE),
@@ -348,11 +362,14 @@ async fn callback(
         return invalid_callback();
     };
     let Ok(_slot) = state.slots.try_acquire() else {
-        return unavailable();
+        return unavailable(Unavailable::Capacity);
     };
     let pending = {
-        let (Ok(mut store), Some(now)) = (session.store.lock(), (state.now)()) else {
-            return unavailable();
+        let Ok(mut store) = session.store.lock() else {
+            return unavailable(Unavailable::Store);
+        };
+        let Some(now) = (state.now)() else {
+            return unavailable(Unavailable::Clock);
         };
         store.prune(now);
         let Some(attempt) = store.attempts.get_mut(id) else {
@@ -372,44 +389,46 @@ async fn callback(
         exchange(&state, session, query.code.as_deref(), pending),
     )
     .await
-    .unwrap_or(Err(CallbackError::Unavailable));
-    let (Ok(mut store), Some(now)) = (session.store.lock(), (state.now)()) else {
-        return unavailable();
+    .unwrap_or(Err(CallbackError::Unavailable(Unavailable::Deadline)));
+    let Ok(mut store) = session.store.lock() else {
+        return unavailable(Unavailable::Store);
+    };
+    let Some(now) = (state.now)() else {
+        return unavailable(Unavailable::Clock);
     };
     store.prune(now);
-    if store.attempts.remove(id).is_none() {
-        return clear_attempt(invalid_callback());
-    }
+    let Some((id, mut attempt)) = store.attempts.remove_entry(id) else {
+        return invalid_callback();
+    };
     let credential = match result {
         Ok(credential) => credential,
-        Err(refusal) => return clear_attempt(refusal.response()),
+        Err(refusal) => return refusal.response(),
     };
     let Some(session_id) = random_id() else {
-        return clear_attempt(unavailable());
+        return unavailable(Unavailable::Entropy);
     };
     let expires_in = credential.expires.saturating_sub(now.as_secs());
     if expires_in == 0 {
-        return clear_attempt(invalid_callback());
+        return invalid_callback();
     }
     if let Some(previous) = cookie(&headers, SESSION_COOKIE) {
         store.sessions.remove(previous);
     }
     if store.sessions.len() >= MAX_SESSIONS || store.sessions.contains_key(&session_id) {
-        return clear_attempt(unavailable());
+        return unavailable(Unavailable::Capacity);
     }
     store
         .sessions
         .insert(session_id.clone(), Arc::new(credential));
-    clear_attempt(redirect(
-        RETURN_PATH,
-        &[(SESSION_COOKIE, &session_id, expires_in)],
-    ))
+    attempt.issued_session = Some(session_id.clone());
+    store.attempts.insert(id, attempt);
+    redirect(RETURN_PATH, &[(SESSION_COOKIE, &session_id, expires_in)])
 }
 
 enum CallbackError {
     Invalid,
     Denied,
-    Unavailable,
+    Unavailable(Unavailable),
 }
 
 impl CallbackError {
@@ -417,7 +436,7 @@ impl CallbackError {
         match self {
             Self::Invalid => invalid_callback(),
             Self::Denied => json_status(StatusCode::FORBIDDEN, "access_denied"),
-            Self::Unavailable => unavailable(),
+            Self::Unavailable(category) => unavailable(category),
         }
     }
 }
@@ -441,7 +460,7 @@ async fn exchange(
         .await
         .map_err(|error| match error {
             ExchangeError::Invalid => CallbackError::Invalid,
-            ExchangeError::Unavailable => CallbackError::Unavailable,
+            ExchangeError::Unavailable(category) => CallbackError::Unavailable(category),
         })?;
     let access = state
         .identity
@@ -450,7 +469,7 @@ async fn exchange(
         .map_err(|error| match error {
             IdentityError::Unauthenticated => CallbackError::Invalid,
             IdentityError::Forbidden => CallbackError::Denied,
-            IdentityError::Unavailable => CallbackError::Unavailable,
+            IdentityError::Unavailable => CallbackError::Unavailable(Unavailable::Introspection),
         })?;
     if access.subject != login.subject {
         return Err(CallbackError::Invalid);
@@ -471,16 +490,22 @@ async fn sign_out(
         return refusal;
     }
     let Some(session) = &state.session else {
-        return unavailable();
+        return unavailable(Unavailable::SessionConfiguration);
     };
     let Ok(mut store) = session.store.lock() else {
-        return unavailable();
+        return unavailable(Unavailable::Store);
     };
+    if let Some(now) = (state.now)() {
+        store.prune(now);
+    }
     if let Some(id) = cookie(&headers, SESSION_COOKIE) {
         store.sessions.remove(id);
     }
-    if let Some(id) = cookie(&headers, ATTEMPT_COOKIE) {
-        store.attempts.remove(id);
+    if let Some(id) = cookie(&headers, ATTEMPT_COOKIE)
+        && let Some(attempt) = store.attempts.remove(id)
+        && let Some(issued) = attempt.issued_session
+    {
+        store.sessions.remove(&issued);
     }
     let mut response = (
         StatusCode::NO_CONTENT,
@@ -519,7 +544,7 @@ fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 
 fn redirect(location: &str, cookies: &[(&str, &str, u64)]) -> Response {
     let Ok(location) = HeaderValue::from_str(location) else {
-        return unavailable();
+        return unavailable(Unavailable::Redirect);
     };
     let mut response = (
         StatusCode::SEE_OTHER,
@@ -566,6 +591,22 @@ fn invalid_callback() -> Response {
     json_status(StatusCode::BAD_REQUEST, "invalid_callback")
 }
 
-fn unavailable() -> Response {
+fn unavailable(category: Unavailable) -> Response {
+    category.log();
     json_status(StatusCode::SERVICE_UNAVAILABLE, "unavailable")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Credential;
+
+    #[test]
+    fn session_credential_debug_redacts_token_and_private_identity() {
+        let credential = Credential {
+            access_token: "synthetic-private-access-token".into(),
+            subject: "synthetic-private-subject".into(),
+            expires: 0,
+        };
+        assert_eq!(format!("{credential:?}"), "Credential { .. }");
+    }
 }
