@@ -396,3 +396,6 @@ async fn browser_get_checks_identity_and_reauthorizes_the_exact_projected_artifa
     )?;
     Ok(())
 }
+
+#[path = "browser_http/session.rs"]
+mod session;

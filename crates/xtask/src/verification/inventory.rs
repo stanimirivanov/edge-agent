@@ -879,6 +879,22 @@ pub(super) fn checks() -> Vec<Check> {
             "Published browser Research schema digest, scoped read and allowlisted responses; no runtime activation.",
         ),
         check(
+            "browser-session-contracts",
+            "T2",
+            &["verify", "test"],
+            Cargo,
+            &[
+                "test",
+                "--locked",
+                "-p",
+                "edgeagent-event-spine-conformance",
+                "--test",
+                "browser_session_contract",
+                "--",
+            ],
+            "Separately versioned browser session schema, exact digest, and bounded credential-free responses.",
+        ),
+        check(
             "gateway-browser-runtime",
             "T2",
             &["verify", "test"],
@@ -894,7 +910,7 @@ pub(super) fn checks() -> Vec<Check> {
                 "browser_owner",
                 "--",
             ],
-            "Browser GET with HTTPS introspection, scoped HTTP projection, fresh owner decisions and cancellation of the owner process group.",
+            "Browser bearer and session HTTP, pinned synthetic provider, scoped Projection, current owner decisions and owner process group cancellation.",
         ),
         check(
             "gateway-query-contracts",
@@ -1265,6 +1281,24 @@ pub(super) fn checks() -> Vec<Check> {
                         "browser_get_checks_identity_and_reauthorizes_the_exact_projected_artifact",
                         "cancelling_authorization_terminates_the_owner_descendant",
                         "installed_owner_uses_exact_scope_and_refuses_nonempty_replies",
+                        "session::session_callback_refuses_untrusted_id_and_access_tokens",
+                        "session::session_consumes_only_the_originating_browser_callback_and_keeps_tokens_server_side",
+                        "session::session_requires_explicit_browser_bound_sign_in",
+                        "session::session_research_read_rechecks_disclosure_and_fences_expiry_and_sign_out",
+                        "session::session_sign_out_revokes_session_from_late_callback_response",
+                        "session::session_superseded_callback_preserves_newer_attempt_cookie",
+                    ],
+                    ignored: false,
+                });
+            }
+            "browser-session-contracts" => {
+                let mut args = entry.command.args.clone();
+                args.push("--list");
+                entry.discovery = Some(Discovery {
+                    args,
+                    expected: vec![
+                        "browser_session_publication_binds_exact_bytes_to_four_operations",
+                        "browser_session_responses_expose_only_the_bounded_status",
                     ],
                     ignored: false,
                 });

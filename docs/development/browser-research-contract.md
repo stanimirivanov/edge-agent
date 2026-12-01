@@ -137,7 +137,9 @@ route the published GET to the dedicated loopback listener.
 | `EDGEAGENT_GATEWAY_BROWSER_RESEARCH_BINARY`, `EDGEAGENT_GATEWAY_BROWSER_RESEARCH_DATABASE_URL`, and `EDGEAGENT_GATEWAY_BROWSER_RESEARCH_SCHEMA` | Installed Research executable and prepared private Research schema. |
 | `EDGEAGENT_GATEWAY_BROWSER_MARKET_DATA_BINARY`, `EDGEAGENT_GATEWAY_BROWSER_MARKET_DATA_ROOT`, and `EDGEAGENT_GATEWAY_BROWSER_MARKET_DATA_DATABASE_URL` | Installed offline MarketData executable, owner directory, and private store. |
 
-Use an `Authorization: Bearer …` header. The provider must return an active
+In the default bearer profile, use an `Authorization: Bearer …` header.
+The optional [Gateway session profile](browser-sessions.md) authenticates
+the same read using a server-held access token. The provider must return an active
 token of use `access` with the exact issuer, API audience, a mapped subject,
 and valid issuance and expiry. The browser route requires a fresh Research
 decision even when the Projection reports pending, absent, or gap. When the

@@ -170,6 +170,12 @@ never retained baselines. These are contract checks, not executed broker,
 transaction, process-restart, or production service evidence. See
 [synthetic acceptance schemas](message-contracts.md#synthetic-acceptance-schemas).
 
+The T2 `browser-session-contracts` check verifies the frozen session OpenAPI
+and exact SHA-256 separately from the Research outcome publication. The named
+`gateway-browser-runtime` census runs both authentication profiles against
+synthetic HTTP and HTTPS fixtures. A [focused realm qualification](browser-sessions.md#verify-the-publication-and-runtime)
+covers the pinned external provider separately.
+
 Contributors may run a focused test while editing, but run every applicable
 acceptance check before handoff.
 

@@ -860,6 +860,7 @@ fn inventory_and_default_acceptance_are_complete_and_credential_free() -> Result
             "contracts-preserve-order",
             "gateway-http",
             "browser-research-contracts",
+            "browser-session-contracts",
             "gateway-browser-runtime",
             "gateway-query-contracts",
             "projector-query-contracts",
