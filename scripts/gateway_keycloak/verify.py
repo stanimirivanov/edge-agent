@@ -2,7 +2,7 @@
 """Verify the Gateway browser session against isolated Keycloak and Chromium."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import hashlib
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -190,11 +190,11 @@ def provider_fixture(front_port):
 
 
 @contextmanager
-def gateway(binary, address, environment, directory):
+def gateway(command, address, environment, directory):
     log = directory / "gateway.log"
     with log.open("wb") as stream:
         process = subprocess.Popen(
-            [binary, "serve-browser"], env=environment,
+            command, env=environment,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stream,
         )
         try:
@@ -222,13 +222,12 @@ def gateway(binary, address, environment, directory):
                     process.wait(timeout=5)
 
 
-def profile(fixture, address, projection, owner, scratch):
+def profile(fixture, address, projection_url, owner_settings):
     issuer = fixture["issuer"]
-    database = "postgresql://test@127.0.0.1/test"
     public = urlsplit(fixture["redirect_uri"])
     return {
         "PATH": os.defpath,
-        "EDGEAGENT_GATEWAY_PROJECTOR_URL": f"http://127.0.0.1:{projection.server_port}",
+        "EDGEAGENT_GATEWAY_PROJECTOR_URL": projection_url,
         **{
             f"EDGEAGENT_GATEWAY_BROWSER_{k}": str(v)
             for k, v in {
@@ -246,43 +245,97 @@ def profile(fixture, address, projection, owner, scratch):
                 "LOGIN_CLIENT_ID": fixture["login_client"],
                 "LOGIN_CLIENT_SECRET": fixture["login_secret"],
                 "SUBJECTS": json.dumps([fixture["subject"]]),
+                **owner_settings,
+            }.items()
+        },
+    }
+
+
+@contextmanager
+def packaged_gateway(image, address, environment, scratch, owner_root):
+    uid, gid = os.getuid(), os.getgid()
+    if uid == 0:
+        raise ValueError("The packaged Gateway proof requires a non-root fixture owner")
+    name = f"edgeagent-gateway-{scratch.name}"
+    command = [
+        "docker", "run", "--rm", "--name", name, "--network=host", "--read-only",
+        "--cap-drop=ALL", "--security-opt=no-new-privileges=true", "--user", f"{uid}:{gid}",
+        "--mount", f"type=bind,src={owner_root},dst={owner_root}",
+    ]
+    for key in environment:
+        if key.startswith("EDGEAGENT_"):
+            command.extend(["--env", key])
+    try:
+        with gateway([*command, image, "serve-browser"], address, environment, scratch):
+            yield
+    finally:
+        subprocess.run(["docker", "rm", "-f", "-v", name], capture_output=True,
+                       check=False, timeout=15)
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--gateway-binary", type=Path)
+    source.add_argument("--gateway-image")
+    parser.add_argument("--prepared-profile", type=Path)
+    parser.add_argument("--playwright-module", type=Path, required=True)
+    args = parser.parse_args()
+    if bool(args.gateway_image) != bool(args.prepared_profile):
+        parser.error("--gateway-image requires an owner-prepared profile")
+    prepared = json.loads(args.prepared_profile.read_bytes()) if args.prepared_profile else None
+    with ExitStack() as stack:
+        scratch = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="edgeagent-keycloak-")))
+        if prepared:
+            projection_url = prepared["projector_url"]
+            owner_settings = {
+                "RESEARCH_BINARY": "/edgeagent-owner/edgeagent-research",
+                "RESEARCH_SCHEMA": prepared["research_schema"],
+                "RESEARCH_DATABASE_URL": prepared["database_url"],
+                "MARKET_DATA_BINARY": "/edgeagent-owner/edgeagent-market-data",
+                "MARKET_DATA_ROOT": prepared["market_root"],
+                "MARKET_DATA_DATABASE_URL": prepared["database_url"],
+            }
+        else:
+            record, owner = stage_artifact(HERE.parent.parent, scratch)
+            projection = stack.enter_context(projector(record))
+            stack.enter_context(serving(projection))
+            projection_url = f"http://127.0.0.1:{projection.server_port}"
+            database = "postgresql://test@127.0.0.1/test"
+            owner_settings = {
                 "RESEARCH_BINARY": owner,
                 "RESEARCH_SCHEMA": "research_browser",
                 "RESEARCH_DATABASE_URL": database,
                 "MARKET_DATA_BINARY": owner,
                 "MARKET_DATA_ROOT": scratch,
                 "MARKET_DATA_DATABASE_URL": database,
-            }.items()
-        },
-    }
-
-
-def main():
-    os.umask(0o077)
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--gateway-binary", type=Path, required=True)
-    parser.add_argument("--playwright-module", type=Path, required=True)
-    args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="edgeagent-keycloak-") as directory:
-        scratch = Path(directory)
-        record, owner = stage_artifact(HERE.parent.parent, scratch)
-        with socket.socket() as reserve:
-            reserve.bind(("127.0.0.1", 0))
-            gateway_addr = reserve.getsockname()
-        with projector(record) as projection, browser_edge(gateway_addr) as edge:
-            with provider_fixture(edge.server_port) as fixture_file:
-                fixture = json.loads(fixture_file.read_bytes())
-                edge.tls.load_cert_chain(fixture["tls_cert_file"], fixture["tls_key_file"])
-                env = profile(fixture, gateway_addr, projection, owner, scratch)
-                with serving(projection), serving(edge), gateway(
-                    args.gateway_binary.resolve(), gateway_addr, env, scratch,
-                ):
-                    return subprocess.run(
-                        ["node", HERE / "browser.mjs", args.playwright_module.resolve(),
-                         fixture_file, scratch],
-                        env={**os.environ, "TMPDIR": str(scratch)},
-                        timeout=125, check=False,
-                    ).returncode
+            }
+        gateway_addr = ("127.0.0.1", free_port())
+        edge = stack.enter_context(browser_edge(gateway_addr))
+        fixture_file = stack.enter_context(provider_fixture(edge.server_port))
+        fixture = json.loads(fixture_file.read_bytes())
+        edge.tls.load_cert_chain(fixture["tls_cert_file"], fixture["tls_key_file"])
+        env = profile(fixture, gateway_addr, projection_url, owner_settings)
+        if prepared:
+            env["EDGEAGENT_GATEWAY_BROWSER_SCOPE"] = prepared["scope"]
+            env["EDGEAGENT_GATEWAY_BROWSER_AUDIENCE"] = prepared["review"]["audience"]
+            fixture["outcome"] = prepared["outcome"]
+            fixture["market_review"] = prepared["review"]
+            fixture_file.write_bytes(canonical(fixture))
+            stack.enter_context(packaged_gateway(
+                args.gateway_image, gateway_addr, env, scratch, prepared["market_root"],
+            ))
+        else:
+            stack.enter_context(gateway(
+                [str(args.gateway_binary.resolve()), "serve-browser"], gateway_addr, env, scratch,
+            ))
+        stack.enter_context(serving(edge))
+        return subprocess.run(
+            ["node", HERE / "browser.mjs", args.playwright_module.resolve(), fixture_file, scratch],
+            env={**os.environ, "TMPDIR": str(scratch)},
+            timeout=125, check=False,
+        ).returncode
 
 
 if __name__ == "__main__":

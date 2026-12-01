@@ -251,3 +251,4 @@ How will the assumptions and consequences be verified?
 | [ADR-0137](0137-authorize-browser-research-outcomes-with-current-owner-reviews.md) | Accepted | Authorize browser Research outcomes with current owner reviews. |
 | [ADR-0138](0138-serve-the-scoped-browser-research-read.md) | Accepted | Serve the scoped browser Research read. |
 | [ADR-0139](0139-own-browser-sessions-in-the-gateway.md) | Accepted | Own browser sessions in the Gateway. |
+| [ADR-0140](0140-keep-the-gateway-browser-listener-on-pod-loopback.md) | Accepted | Keep the Gateway browser listener on pod loopback. |

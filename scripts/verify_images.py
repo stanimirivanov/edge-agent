@@ -421,6 +421,21 @@ ENTRYPOINT ["/tls-proof"]
             _run(["docker", "image", "rm", "--force", tag], root=root, capture=True)
 
 
+def smoke_descriptor(
+    root: Path, tag: str, spec: ImageSpec, entrypoint: str | None = None,
+) -> list[Problem]:
+    command = [
+        "docker", "run", "--rm", "--network=none", "--read-only", "--cap-drop=ALL",
+        "--security-opt=no-new-privileges=true",
+    ]
+    if entrypoint is not None:
+        command.extend(["--entrypoint", entrypoint])
+    result = _run([*command, tag, "describe"], root=root, capture=True)
+    if result.returncode != 0:
+        return [Problem(tag, f"locked-down descriptor smoke failed for {entrypoint or spec.binary}")]
+    return check_descriptor(spec, result.stdout)
+
+
 def smoke_images(
     root: Path,
     contract: BuildContract,
@@ -482,25 +497,13 @@ def smoke_images(
             ):
                 problems.append(Problem(spec.service, "image entrypoint does not match the contract"))
 
-            run = _run(
-                [
-                    "docker",
-                    "run",
-                    "--rm",
-                    "--network=none",
-                    "--read-only",
-                    "--cap-drop=ALL",
-                    "--security-opt=no-new-privileges=true",
-                    tag,
-                    "describe",
-                ],
-                root=root,
-                capture=True,
-            )
-            if run.returncode != 0:
-                problems.append(Problem(spec.service, "locked-down descriptor smoke test failed"))
-            else:
-                problems.extend(check_descriptor(spec, run.stdout))
+            problems.extend(smoke_descriptor(root, tag, spec))
+            if spec.service == "gateway":
+                for owner in specs:
+                    if owner.service in {"research", "market-data"}:
+                        problems.extend(smoke_descriptor(
+                            root, tag, owner, f"/edgeagent-owner/{owner.binary}",
+                        ))
 
         if not problems:
             problems.extend(smoke_native_tls(root))
@@ -509,7 +512,8 @@ def smoke_images(
                 check=False, timeout=420,
             )
             if owner.returncode != 0:
-                problems.append(Problem("research", "packaged owner qualification failed"))
+                service = "gateway/research" if os.environ.get("EDGEAGENT_GATEWAY_PROOF_PLAYWRIGHT") else "research"
+                problems.append(Problem(service, "packaged owner qualification failed"))
 
         invalid = _run(
             [

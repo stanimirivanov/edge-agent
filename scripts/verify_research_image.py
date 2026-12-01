@@ -24,12 +24,17 @@ def port(name: str, internal: int) -> int:
 
 
 def main() -> int:
+    playwright_module = os.environ.get("EDGEAGENT_GATEWAY_PROOF_PLAYWRIGHT")
     root = Path(__file__).resolve().parent.parent
     profiles = tomllib.loads((root / "deploy/local/stack.toml").read_text(encoding="utf-8"))
     prefix = f"edgeagent-owner-{uuid.uuid4().hex}"
     pg, nats = f"{prefix}-pg", f"{prefix}-nats"
     owned: list[str] = []
     try:
+        if playwright_module:
+            from gateway_keycloak.fixture import IMAGE as KEYCLOAK_IMAGE
+
+            docker("pull", KEYCLOAK_IMAGE)
         for name, service, internal, extra in [
             (pg, "postgres", 5432, ["-e", "POSTGRES_USER=edgeagent", "-e",
              "POSTGRES_PASSWORD=image-proof", "-e", "POSTGRES_DB=edgeagent"]),
@@ -61,6 +66,12 @@ def main() -> int:
             EDGEAGENT_NATS_URL=f"nats://127.0.0.1:{nats_port}",
             EDGEAGENT_RESEARCH_IMAGE="edgeagent-ci/research:test",
         )
+        if playwright_module:
+            environment.update(
+                EDGEAGENT_GATEWAY_BROWSER_IMAGE_PROOF="edgeagent-ci/gateway:test",
+                EDGEAGENT_GATEWAY_PROOF_PLAYWRIGHT=str(Path(playwright_module).resolve()),
+                EDGEAGENT_GATEWAY_PROOF_PYTHON=sys.executable,
+            )
         return subprocess.run(
             ["cargo", "xtask", "verify", "--check", "research-image-owner", "--python", sys.executable],
             cwd=root, env=environment, check=False, timeout=330,

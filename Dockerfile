@@ -23,8 +23,11 @@ RUN case "${SERVICE}" in \
     esac \
     && mkdir -p /out/owners \
     && cp "/workspace/target/release/edgeagent-${SERVICE}" /out/edgeagent-service \
-    && if [ "${SERVICE}" = research ]; then \
+    && if [ "${SERVICE}" = research ] || [ "${SERVICE}" = gateway ]; then \
         cp /workspace/target/release/edgeagent-market-data /out/owners/edgeagent-market-data; \
+    fi \
+    && if [ "${SERVICE}" = gateway ]; then \
+        cp /workspace/target/release/edgeagent-research /out/owners/edgeagent-research; \
     fi
 
 FROM scratch AS runtime

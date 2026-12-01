@@ -2,10 +2,14 @@
 #![allow(clippy::disallowed_methods, reason = "Owned qualification schemas.")]
 #[allow(dead_code)]
 mod process_support;
-use edgeagent_contracts::research::ResearchRecord;
+use edgeagent_contracts::research::{ResearchArtifact, ResearchRecord};
 use futures_util::FutureExt;
 use process_support::*;
-use std::{panic::AssertUnwindSafe, process::Stdio, time::Duration};
+use serde_json::{Value, json};
+use std::{
+    io::Write as _, os::unix::fs::OpenOptionsExt as _, panic::AssertUnwindSafe, path::Path,
+    process::Stdio, time::Duration,
+};
 use tokio::io::AsyncWriteExt as _;
 
 async fn image(
@@ -83,6 +87,92 @@ async fn image(
     result?
 }
 
+async fn browser(h: &Journey, artifact: &ResearchArtifact, image: &str) -> Result {
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let manifest: Value = serde_json::from_slice(&std::fs::read(
+        repository.join("crates/contracts/browser/research-outcome/1.0.0/manifest.json"),
+    )?)?;
+    let audience = "11111111111111111111111111111111";
+    let acquisition = format!("{:032x}", 1);
+    let digest = ResearchRecord::Artifact(artifact.clone()).digest()?;
+    let read = json!({
+        "scope": artifact.request.scope,
+        "audience": audience,
+        "browser_contract": manifest["sha256"],
+        "subject": {"kind":"artifact","request_id":artifact.request.request_id,"digest":digest},
+    });
+    sqlx::raw_sql(edgeagent_research_postgres::browser_outcome::MIGRATION)
+        .execute(&h.research.pool)
+        .await?;
+    h.input(
+        "research",
+        "offline-browser-outcome-grant",
+        &serde_json::to_vec(&json!({
+            "read": read, "revision": 1, "revoked": false,
+            "valid_from_ms": artifact.request.decision_at_ms, "expires_at_ms": artifact.expires_at_ms,
+        }))?,
+    )
+    .await?;
+    let review = json!({
+        "agreement": acquisition, "audience": audience, "browser_contract": manifest["sha256"],
+        "revision": 1, "decision": "allow",
+        "valid_from_ms": artifact.request.decision_at_ms, "expires_at_ms": artifact.expires_at_ms,
+    });
+    let mut review_input = edgeagent_contracts::canonical_json_bytes(&review)?;
+    review_input.push(b'\n');
+    h.input_with_args(
+        "market",
+        "offline-browser-outcome-review",
+        &[&acquisition],
+        &review_input,
+    )
+    .await?;
+    h.run("research", "offline-relay", &[]).await?;
+    for _ in 0..2 {
+        h.run("projector", "offline-worker", &[]).await?;
+    }
+    let profile = h.root.join("browser-image-profile.json");
+    let fixture = json!({
+        "scope": artifact.request.scope,
+        "projector_url": format!("http://{}", h.projector_address),
+        "research_schema": h.research.name,
+        "database_url": h.pg,
+        "market_root": h.root,
+        "outcome": { "request_id": artifact.request.request_id, "ranking": artifact.ranking },
+        "review": {
+            "agreement": acquisition, "audience": audience, "browser_contract": manifest["sha256"],
+            "valid_from_ms": artifact.request.decision_at_ms, "expires_at_ms": artifact.expires_at_ms,
+            "binary": std::env::var("EDGEAGENT_PROCESS_MARKET_DATA")?,
+            "environment": {
+                "USE_MOCK": "1",
+                "EDGEAGENT_MARKET_DATA_PROVIDER": "synthetic-daily-v1",
+                "EDGEAGENT_POSTGRES_URL": h.pg,
+                "EDGEAGENT_OFFLINE_ROOT": h.root,
+            },
+        },
+    });
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&profile)?
+        .write_all(&serde_json::to_vec(&fixture)?)?;
+    let status = tokio::time::timeout(
+        Duration::from_secs(255),
+        tokio::process::Command::new(std::env::var("EDGEAGENT_GATEWAY_PROOF_PYTHON")?)
+            .arg(repository.join("scripts/gateway_keycloak/verify.py"))
+            .args(["--gateway-image", image, "--prepared-profile"])
+            .arg(profile)
+            .arg("--playwright-module")
+            .arg(std::env::var("EDGEAGENT_GATEWAY_PROOF_PLAYWRIGHT")?)
+            .kill_on_drop(true)
+            .status(),
+    )
+    .await??;
+    assert!(status.success(), "packaged Gateway browser proof failed");
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires built Research image and isolated PostgreSQL/NATS through image-smoke"]
 async fn packaged_owner_read_completes_and_foreign_evidence_fails_closed() -> Result {
@@ -129,6 +219,9 @@ async fn packaged_owner_read_completes_and_foreign_evidence_fails_closed() -> Re
                     .fetch_one(&h.research.pool).await?, 1);
                 assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM edgeagent_message_outbox")
                     .fetch_one(&h.research.pool).await?, 2);
+                if let Ok(gateway) = std::env::var("EDGEAGENT_GATEWAY_BROWSER_IMAGE_PROOF") {
+                    browser(&h, &artifact, &gateway).await?;
+                }
             }
             Ok(())
         }).catch_unwind().await;
