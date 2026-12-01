@@ -17,6 +17,8 @@ use edgeagent_contracts::{
 use serde::{Deserialize, Serialize};
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
+pub(crate) mod browser_outcome;
+
 /// HTTP-only local destination; no caller-controlled headers, routes or authority.
 pub struct ProjectorClient {
     client: reqwest::Client,
@@ -183,33 +185,10 @@ impl ProjectorClient {
                 return Err(unavailable());
             }
         } else if status == StatusCode::OK {
-            let view: View = serde_json::from_slice(&bytes).map_err(cause)?;
-            if view.scope != scope || view.request_id != id || !view.valid() {
-                return Err(unavailable());
-            }
+            let view = View::decode(&bytes, scope, id)?;
             bytes = serde_json::to_vec(&view).map_err(cause)?;
         } else {
-            let state: Observation = serde_json::from_slice(&bytes).map_err(cause)?;
-            let scoped_record = kind != ReadKind::Status;
-            let expected = match status {
-                StatusCode::FORBIDDEN if kind == ReadKind::Explanation => "forbidden",
-                StatusCode::NOT_FOUND => "not_observed",
-                StatusCode::ACCEPTED if scoped_record => "pending",
-                StatusCode::CONFLICT if scoped_record => "gap",
-                StatusCode::GONE
-                    if scoped_record
-                        && matches!(
-                            state.status.as_str(),
-                            "invalidated" | "expired" | "withdrawn" | "corrected"
-                        ) =>
-                {
-                    state.status.as_str()
-                }
-                _ => return Err(unavailable()),
-            };
-            if state.status != expected {
-                return Err(unavailable());
-            }
+            let state = Observation::decode(&bytes, status, kind)?;
             bytes = serde_json::to_vec(&state).map_err(cause)?;
         }
         Ok((status, bytes))
@@ -236,6 +215,25 @@ fn decode_outcome(bytes: &[u8], scope: &str, id: &str) -> Result<ResearchRecord,
 struct Observation {
     status: String,
 }
+
+impl Observation {
+    fn decode(bytes: &[u8], status: StatusCode, kind: ReadKind) -> Result<Self, Error> {
+        let state: Self = serde_json::from_slice(bytes).map_err(cause)?;
+        let scoped_record = kind != ReadKind::Status;
+        let valid = match (status, state.status.as_str()) {
+            (StatusCode::FORBIDDEN, "forbidden") => kind == ReadKind::Explanation,
+            (StatusCode::NOT_FOUND, "not_observed") => true,
+            (StatusCode::ACCEPTED, "pending")
+            | (StatusCode::CONFLICT, "gap")
+            | (StatusCode::GONE, "invalidated" | "expired" | "withdrawn" | "corrected") => {
+                scoped_record
+            }
+            _ => false,
+        };
+        valid.then_some(state).ok_or_else(unavailable)
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct View {
@@ -250,6 +248,14 @@ struct View {
     decision: Option<String>,
 }
 impl View {
+    fn decode(bytes: &[u8], scope: &str, id: &str) -> Result<Self, Error> {
+        let view: Self = serde_json::from_slice(bytes).map_err(cause)?;
+        if view.scope != scope || view.request_id != id || !view.valid() {
+            return Err(unavailable());
+        }
+        Ok(view)
+    }
+
     fn valid(&self) -> bool {
         let additional = u64::from(self.decision.is_some());
         if self.decision.as_ref().is_some_and(|v| {

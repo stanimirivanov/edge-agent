@@ -5,8 +5,8 @@
 - Pin the versioned [OpenAPI document](../../crates/contracts/browser/research-outcome/1.0.0/openapi.json)
   and its [SHA-256 manifest](../../crates/contracts/browser/research-outcome/1.0.0/manifest.json)
   at the same reviewed source commit.
-- The first contract describes one scoped read. Runtime activation requires
-  the separately approved browser identity and disclosure boundary.
+- The dedicated `serve-browser` profile activates the one scoped read using
+  the reviewed identity and owner authorization boundary.
 - Verify with `cargo xtask verify --check browser-research-contracts --python python3`.
 
 ## Pin the publication
@@ -116,18 +116,61 @@ means denied, 65 means invalid input, and 75 means unavailable or unusable
 owner state. The browser GET is a separate consumer. To roll back, stop
 callers and retain the additive grant ledger.
 
-## Boundaries and verification
+## Gateway browser profile
 
-The source publication contains schema and digest only. Consult
-[ADR-0136](../decisions/0136-publish-the-browser-research-read-contract.md) for
-the activation boundary and
-[ADR-0137](../decisions/0137-authorize-browser-research-outcomes-with-current-owner-reviews.md)
-for current ownership, disclosure reviews, and verified identity mapping.
+Run `edgeagent-gateway serve-browser` in the trusted local installation.
+Provision the scoped Audit Projector and the prepared Research and MarketData
+owner profiles first. Terminate browser TLS at the same-origin proxy and
+route the published GET to the dedicated loopback listener.
+
+| Setting | Required value |
+| --- | --- |
+| `EDGEAGENT_GATEWAY_BROWSER_LISTEN` | Loopback socket address. |
+| `EDGEAGENT_GATEWAY_BROWSER_ORIGIN` | Exact public HTTPS origin, without a trailing slash. |
+| `EDGEAGENT_GATEWAY_BROWSER_SCOPE` and `EDGEAGENT_GATEWAY_BROWSER_AUDIENCE` | One operator-selected Research scope and reviewed logical browser audience. |
+| `EDGEAGENT_GATEWAY_BROWSER_ISSUER` and `EDGEAGENT_GATEWAY_BROWSER_API_AUDIENCE` | Exact issuer and API audience expected in introspection. |
+| `EDGEAGENT_GATEWAY_BROWSER_INTROSPECTION_URL` | HTTPS token introspection endpoint. |
+| `EDGEAGENT_GATEWAY_BROWSER_INTROSPECTION_CLIENT_ID` and `EDGEAGENT_GATEWAY_BROWSER_INTROSPECTION_CLIENT_SECRET` | Protected client credentials for the endpoint. |
+| `EDGEAGENT_GATEWAY_BROWSER_SUBJECTS` | JSON array of allowed subjects for the configured issuer. |
+| `EDGEAGENT_GATEWAY_BROWSER_INTROSPECTION_CA_PEM` | Optional PEM trust roots as text. Defaults to the system trust store. |
+| `EDGEAGENT_GATEWAY_PROJECTOR_URL` | Audit Projector's literal loopback HTTP origin. |
+| `EDGEAGENT_GATEWAY_BROWSER_RESEARCH_BINARY`, `EDGEAGENT_GATEWAY_BROWSER_RESEARCH_DATABASE_URL`, and `EDGEAGENT_GATEWAY_BROWSER_RESEARCH_SCHEMA` | Installed Research executable and prepared private Research schema. |
+| `EDGEAGENT_GATEWAY_BROWSER_MARKET_DATA_BINARY`, `EDGEAGENT_GATEWAY_BROWSER_MARKET_DATA_ROOT`, and `EDGEAGENT_GATEWAY_BROWSER_MARKET_DATA_DATABASE_URL` | Installed offline MarketData executable, owner directory, and private store. |
+
+Use an `Authorization: Bearer …` header. The provider must return an active
+token of use `access` with the exact issuer, API audience, a mapped subject,
+and valid issuance and expiry. The browser route requires a fresh Research
+decision even when the Projection reports pending, absent, or gap. When the
+Projection's terminal fact no longer matches Research, the owner refuses
+the disclosure with 403, including when a projected artifact is already
+expired. After a successful owner check, Gateway verifies the artifact's
+expiry bound before responding. Every contract response has `Cache-Control: no-store`.
+
+For a healthy read, send an active mapped token and request a known, reviewed
+synthetic outcome through the same-origin proxy. Confirm the expected 200
+response and `Cache-Control: no-store`. Pending, absent, and gap responses
+also require current Research observation permission.
+
+Each 503 emits a `gateway browser unavailable category=…` line to the
+Gateway process's stderr. It contains only one of these categories.
+
+| Category | Condition |
+| --- | --- |
+| `capacity` | All eight concurrent browser request slots are in use. |
+| `introspection` | The HTTPS identity provider's reply or the token-check clock is unusable. |
+| `projection` | Audit Projector could not provide a valid scoped response. |
+| `owner` | The Research owner check did not produce a usable decision within its bound. |
+| `expiry` | A Research-authorized artifact reached its expiry or Gateway could not verify its freshness. |
+| `deadline` | The overall browser request exceeded 30 seconds. |
+
+Cancellation or timeout of an outstanding Research invocation terminates its
+dedicated Linux process group, including the MarketData check it launched.
+
+The approved boundary is documented in
+[ADR-0138](../decisions/0138-serve-the-scoped-browser-research-read.md) and
+[ADR-0137](../decisions/0137-authorize-browser-research-outcomes-with-current-owner-reviews.md).
 The [owner authorization contract](../../crates/contracts/src/browser_outcome_authorization.rs)
-binds a fresh MarketData check to its exact subject and browser audience.
-Run `cargo test --locked -p edgeagent-contracts --test browser_outcome_authorization`
-for its canonical wire and binding checks. The existing
-[local operator queries](gateway-queries.md) have a different trust profile.
-The publication gate checks the schema digest, operation surface and synthetic
-responses. Runtime authorization and Gateway-to-browser conformance will be
-qualified when the route is enabled.
+binds MarketData's fresh check to its exact subject and browser audience.
+See the [local operator profile](gateway-queries.md) for the other Gateway
+listener. Verify the browser profile with
+`cargo xtask verify --check gateway-browser-runtime --check browser-research-contracts --python python3`.

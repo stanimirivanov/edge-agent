@@ -94,7 +94,7 @@ pub async fn serve(config: Config) -> Result<(), &'static str> {
     pool.close().await;
     result.map_err(|_| "gateway server failed")
 }
-async fn shutdown() {
+pub(crate) async fn shutdown() {
     let Ok(mut terminate) =
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
     else {

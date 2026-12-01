@@ -879,6 +879,24 @@ pub(super) fn checks() -> Vec<Check> {
             "Published browser Research schema digest, scoped read and allowlisted responses; no runtime activation.",
         ),
         check(
+            "gateway-browser-runtime",
+            "T2",
+            &["verify", "test"],
+            Cargo,
+            &[
+                "test",
+                "--locked",
+                "-p",
+                "edgeagent-gateway",
+                "--test",
+                "browser_http",
+                "--test",
+                "browser_owner",
+                "--",
+            ],
+            "Browser GET with HTTPS introspection, scoped HTTP projection, fresh owner decisions and cancellation of the owner process group.",
+        ),
+        check(
             "gateway-query-contracts",
             "T2",
             &["verify", "test"],
@@ -1238,6 +1256,19 @@ pub(super) fn checks() -> Vec<Check> {
     ));
     for entry in &mut checks {
         match entry.id {
+            "gateway-browser-runtime" => {
+                let mut args = entry.command.args.clone();
+                args.push("--list");
+                entry.discovery = Some(Discovery {
+                    args,
+                    expected: vec![
+                        "browser_get_checks_identity_and_reauthorizes_the_exact_projected_artifact",
+                        "cancelling_authorization_terminates_the_owner_descendant",
+                        "installed_owner_uses_exact_scope_and_refuses_nonempty_replies",
+                    ],
+                    ignored: false,
+                });
+            }
             "browser-research-contracts" => {
                 let mut args = entry.command.args.clone();
                 args.push("--list");

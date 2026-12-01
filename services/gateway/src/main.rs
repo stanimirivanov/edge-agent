@@ -14,7 +14,8 @@ const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor::new(
 );
 
 fn main() -> ExitCode {
-    if std::env::args().skip(1).eq(["serve"]) {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if matches!(args.as_slice(), [mode] if mode == "serve" || mode == "serve-browser") {
         let Ok(telemetry) = Telemetry::start(
             "EDGEAGENT_GATEWAY_OTLP_ENDPOINT",
             "edgeagent.gateway.event-spine",
@@ -24,11 +25,17 @@ fn main() -> ExitCode {
             eprintln!("gateway telemetry configuration rejected");
             return ExitCode::FAILURE;
         };
-        let result = edgeagent_gateway::runtime::Config::parse(|name| std::env::var(name).ok())
-            .and_then(|config| {
-                tokio::runtime::Runtime::new()
-                    .map_err(|_| "gateway runtime unavailable")?
-                    .block_on(edgeagent_gateway::runtime::serve(config))
+        let result = tokio::runtime::Runtime::new()
+            .map_err(|_| "gateway runtime unavailable")
+            .and_then(|runtime| {
+                let read = |name: &str| std::env::var(name).ok();
+                if args[0] == "serve-browser" {
+                    let config = edgeagent_gateway::browser::BrowserConfig::parse(read)?;
+                    runtime.block_on(edgeagent_gateway::browser::serve(config))
+                } else {
+                    let config = edgeagent_gateway::runtime::Config::parse(read)?;
+                    runtime.block_on(edgeagent_gateway::runtime::serve(config))
+                }
             });
         if let Some(telemetry) = telemetry {
             telemetry.shutdown();

@@ -172,6 +172,12 @@ remain required for those concerns.
 
 ## Changing dependencies
 
+Gateway uses the locked `nix` package with its `signal` feature for safe
+Linux process-group cancellation of the browser Research owner process and
+its MarketData descendants. The maintained, MIT-licensed wrapper is confined
+to the owner subprocess adapter and can be removed when the standard process
+API provides safe group signalling.
+
 When a change adds, removes, or reclassifies a dependency:
 
 1. identify the consuming capability and package role;

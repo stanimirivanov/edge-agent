@@ -400,6 +400,16 @@ const ROUTES: &[Route] = &[
         checks: &["research-evidence-processes"],
     },
     Route {
+        matcher: Matcher::Prefix("services/gateway/src/browser"),
+        guides: &["docs/development/browser-research-contract.md"],
+        checks: &["gateway-browser-runtime", "browser-research-contracts"],
+    },
+    Route {
+        matcher: Matcher::Prefix("services/gateway/tests/browser"),
+        guides: &["docs/development/browser-research-contract.md"],
+        checks: &["gateway-browser-runtime", "browser-research-contracts"],
+    },
+    Route {
         matcher: Matcher::Prefix("services/gateway/"),
         guides: &[
             "docs/development/gateway-admission.md",

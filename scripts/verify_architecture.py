@@ -230,9 +230,9 @@ PACKAGE_RULES = {
         "bin",
         SERVICE_DEPENDENCIES | frozenset({
             "edgeagent-outbox-postgres", "edgeagent-research-application", TELEMETRY,
-            "axum", "reqwest", "rustls", "serde", "serde_json", "sqlx", "tokio", "url",
+            "axum", "nix", "reqwest", "rustls", "rustls-native-certs", "serde", "serde_json", "sqlx", "tokio", "url",
         }),
-        frozenset({"futures-util"}),
+        frozenset({"base64", "futures-util", "rcgen", "tokio-rustls"}),
     ),
     "services/market-data": PackageRule(
         "edgeagent-market-data",
