@@ -142,7 +142,29 @@ token of use `access` with the exact issuer, API audience, a mapped subject,
 and valid issuance and expiry. The browser route requires a fresh Research
 decision even when the Projection reports pending, absent, or gap. When the
 Projection's terminal fact no longer matches Research, the owner refuses
-the disclosure. Every contract response has `Cache-Control: no-store`.
+the disclosure with 403, including when a projected artifact is already
+expired. After a successful owner check, Gateway verifies the artifact's
+expiry bound before responding. Every contract response has `Cache-Control: no-store`.
+
+For a healthy read, send an active mapped token and request a known, reviewed
+synthetic outcome through the same-origin proxy. Confirm the expected 200
+response and `Cache-Control: no-store`. Pending, absent, and gap responses
+also require current Research observation permission.
+
+Each 503 emits a `gateway browser unavailable category=…` line to the
+Gateway process's stderr. It contains only one of these categories.
+
+| Category | Condition |
+| --- | --- |
+| `capacity` | All eight concurrent browser request slots are in use. |
+| `introspection` | The HTTPS identity provider's reply or the token-check clock is unusable. |
+| `projection` | Audit Projector could not provide a valid scoped response. |
+| `owner` | The Research owner check did not produce a usable decision within its bound. |
+| `expiry` | A Research-authorized artifact reached its expiry or Gateway could not verify its freshness. |
+| `deadline` | The overall browser request exceeded 30 seconds. |
+
+Cancellation or timeout of an outstanding Research invocation terminates its
+dedicated Linux process group, including the MarketData check it launched.
 
 The approved boundary is documented in
 [ADR-0138](../decisions/0138-serve-the-scoped-browser-research-read.md) and

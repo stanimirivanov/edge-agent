@@ -14,7 +14,12 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    io::Write as _,
+    net::SocketAddr,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 use tokio::sync::Semaphore;
 
 const SCHEMA_MANIFEST: &str =
@@ -39,6 +44,7 @@ struct BrowserState {
     projector: ProjectorClient,
     owner: BrowserOwner,
     slots: Semaphore,
+    now: Box<dyn Fn() -> Option<Duration> + Send + Sync>,
 }
 
 impl BrowserConfig {
@@ -46,6 +52,16 @@ impl BrowserConfig {
     /// # Errors
     /// Rejects missing or untrusted endpoint configuration.
     pub fn parse(read: impl Fn(&str) -> Option<String>) -> Result<Self, &'static str> {
+        Self::parse_with_clock(read, || SystemTime::now().duration_since(UNIX_EPOCH).ok())
+    }
+
+    /// Validate the profile and use the provided clock for Unix time.
+    /// # Errors
+    /// Rejects missing or untrusted endpoint configuration.
+    pub fn parse_with_clock(
+        read: impl Fn(&str) -> Option<String>,
+        now: impl Fn() -> Option<Duration> + Send + Sync + 'static,
+    ) -> Result<Self, &'static str> {
         let require = |name: &'static str| read(name).filter(|v| !v.is_empty()).ok_or(name);
         let listen = require("EDGEAGENT_GATEWAY_BROWSER_LISTEN")?
             .parse::<SocketAddr>()
@@ -78,6 +94,7 @@ impl BrowserConfig {
                 projector,
                 owner,
                 slots: Semaphore::new(8),
+                now: Box::new(now),
             }),
         })
     }
@@ -134,8 +151,31 @@ fn refusal(status: StatusCode, reason: &str) -> Response {
     reply(status, json!({"status": reason}))
 }
 
-fn unavailable() -> Response {
-    refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable")
+enum Unavailable {
+    Capacity,
+    Introspection,
+    Projection,
+    Owner,
+    Expiry,
+    Deadline,
+}
+
+impl Unavailable {
+    fn response(self) -> Response {
+        let category = match self {
+            Self::Capacity => "capacity",
+            Self::Introspection => "introspection",
+            Self::Projection => "projection",
+            Self::Owner => "owner",
+            Self::Expiry => "expiry",
+            Self::Deadline => "deadline",
+        };
+        let _ = writeln!(
+            std::io::stderr(),
+            "gateway browser unavailable category={category}"
+        );
+        refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable")
+    }
 }
 
 async fn outcome(
@@ -159,30 +199,34 @@ async fn outcome(
         return refusal(StatusCode::FORBIDDEN, "forbidden");
     }
     let Ok(_slot) = state.slots.try_acquire() else {
-        return unavailable();
+        return Unavailable::Capacity.response();
     };
     tokio::time::timeout(Duration::from_secs(30), async {
-        match state.identity.authenticate(&headers).await {
+        match state
+            .identity
+            .authenticate(&headers, state.now.as_ref())
+            .await
+        {
             Ok(()) => {}
             Err(IdentityError::Unauthenticated) => {
                 return refusal(StatusCode::UNAUTHORIZED, "unauthenticated");
             }
             Err(IdentityError::Forbidden) => return refusal(StatusCode::FORBIDDEN, "forbidden"),
-            Err(IdentityError::Unavailable) => return unavailable(),
+            Err(IdentityError::Unavailable) => return Unavailable::Introspection.response(),
         }
         let Ok(projected) = state.projector.browser_outcome(&state.scope, &id).await else {
-            return unavailable();
+            return Unavailable::Projection.response();
         };
         match state.owner.authorize(projected.subject.clone()).await {
             Ok(()) => {}
             Err(OwnerRefusal::Denied) => return refusal(StatusCode::FORBIDDEN, "forbidden"),
-            Err(OwnerRefusal::Unavailable) => return unavailable(),
+            Err(OwnerRefusal::Unavailable) => return Unavailable::Owner.response(),
         }
-        if projected.ensure_fresh().is_err() {
-            return unavailable();
+        if projected.ensure_fresh(state.now.as_ref()).is_err() {
+            return Unavailable::Expiry.response();
         }
         reply(projected.status, projected.body)
     })
     .await
-    .unwrap_or_else(|_| unavailable())
+    .unwrap_or_else(|_| Unavailable::Deadline.response())
 }

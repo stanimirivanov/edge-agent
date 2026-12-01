@@ -4,6 +4,10 @@ use edgeagent_contracts::{
     browser_outcome_authorization::research::{MAX_COMMAND_BYTES, Read, Subject},
     evidence::{EvidenceDigest, EvidenceId},
 };
+use nix::{
+    sys::signal::{Signal, killpg},
+    unistd::Pid,
+};
 use std::{path::PathBuf, process::Stdio, time::Duration};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -26,6 +30,16 @@ pub struct BrowserOwner {
 pub enum OwnerRefusal {
     Denied,
     Unavailable,
+}
+
+struct OwnerProcessGroup(Option<Pid>);
+
+impl Drop for OwnerProcessGroup {
+    fn drop(&mut self) {
+        if let Some(group) = self.0 {
+            let _ = killpg(group, Signal::SIGKILL);
+        }
+    }
 }
 
 fn required(
@@ -154,9 +168,17 @@ impl BrowserOwner {
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
+                .process_group(0)
                 .kill_on_drop(true)
                 .spawn()
                 .map_err(|_| unavailable)?;
+            let leader = child
+                .id()
+                .and_then(|id| i32::try_from(id).ok())
+                .filter(|id| *id > 1)
+                .ok_or(unavailable)?;
+            // Cancel Research and its MarketData descendants before dropping the unreaped child.
+            let mut group = OwnerProcessGroup(Some(Pid::from_raw(leader)));
             let mut stdin = child.stdin.take().ok_or(unavailable)?;
             stdin.write_all(&bytes).await.map_err(|_| unavailable)?;
             drop(stdin);
@@ -164,7 +186,9 @@ impl BrowserOwner {
             if stdout.read(&mut [0]).await.map_err(|_| unavailable)? != 0 {
                 return Err(unavailable);
             }
-            match child.wait().await.map_err(|_| unavailable)?.code() {
+            let status = child.wait().await.map_err(|_| unavailable)?;
+            group.0 = None;
+            match status.code() {
                 Some(0) => Ok(()),
                 Some(77) => Err(OwnerRefusal::Denied),
                 _ => Err(unavailable),

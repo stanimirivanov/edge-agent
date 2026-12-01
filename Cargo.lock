@@ -756,6 +756,7 @@ dependencies = [
  "edgeagent-service-runtime",
  "edgeagent-telemetry",
  "futures-util",
+ "nix",
  "rcgen",
  "reqwest",
  "rustls",

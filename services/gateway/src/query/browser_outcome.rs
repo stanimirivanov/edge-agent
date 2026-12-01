@@ -10,7 +10,7 @@ use edgeagent_contracts::{
     research::{AbstentionReason, ResearchArtifact, ResearchRecord},
 };
 use serde_json::{Value, json};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
@@ -22,11 +22,9 @@ pub(crate) struct BrowserOutcome {
 }
 
 impl BrowserOutcome {
-    pub(crate) fn ensure_fresh(&self) -> Result<(), Error> {
+    pub(crate) fn ensure_fresh(&self, now: impl FnOnce() -> Option<Duration>) -> Result<(), Error> {
         if let Some(expires_at_ms) = self.expires_at_ms {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_err(cause)?;
+            let now = now().ok_or_else(unavailable)?;
             let now_ms = i64::try_from(now.as_millis()).map_err(cause)?;
             if now_ms >= expires_at_ms {
                 return Err(unavailable());
@@ -153,7 +151,7 @@ fn published(
             }))
         })
         .collect::<Result<Vec<_>, Error>>()?;
-    let result = BrowserOutcome {
+    Ok(BrowserOutcome {
         status: StatusCode::OK,
         body: json!({
             "status": "artifact",
@@ -169,9 +167,7 @@ fn published(
             digest,
         },
         expires_at_ms: Some(expires_at_ms),
-    };
-    result.ensure_fresh()?;
-    Ok(result)
+    })
 }
 
 fn checked_millis(value: i64) -> Result<i64, Error> {

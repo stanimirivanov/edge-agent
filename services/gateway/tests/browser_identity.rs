@@ -6,7 +6,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
-    time::{SystemTime, SystemTimeError, UNIX_EPOCH},
+    time::Duration,
 };
 
 use axum::{
@@ -19,23 +19,24 @@ use axum::{
 use edgeagent_gateway::browser_identity::{Identity, IdentityError};
 use serde_json::{Value, json};
 
-fn now_seconds() -> Result<u64, SystemTimeError> {
-    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
+const NOW: u64 = 1_700_000_000;
+
+fn fixed_clock() -> Option<Duration> {
+    Some(Duration::from_secs(NOW))
 }
 
-fn active_claims() -> Result<Value, SystemTimeError> {
-    let now = now_seconds()?;
-    Ok(json!({
+fn active_claims() -> Value {
+    json!({
         "active": true,
         "iss": provider::ISSUER,
         "aud": ["another-api", provider::API_AUDIENCE],
         "token_use": "access",
         "sub": provider::SUBJECT,
-        "iat": now - 60,
-        "nbf": now - 45,
-        "exp": now + 60,
+        "iat": NOW - 60,
+        "nbf": NOW - 45,
+        "exp": NOW + 60,
         "scope": "client-selected-scope",
-    }))
+    })
 }
 
 fn bearer() -> HeaderMap {
@@ -54,7 +55,7 @@ fn bearer() -> HeaderMap {
 #[tokio::test]
 async fn sends_only_the_token_over_authenticated_https_and_maps_the_verified_subject()
 -> Result<(), Box<dyn std::error::Error>> {
-    let active_claims = active_claims()?.to_string();
+    let active_claims = active_claims().to_string();
     let provider = provider::Provider::start(Router::new().route(
         "/introspect",
         post(move |headers: HeaderMap, body: Bytes| async move {
@@ -81,14 +82,14 @@ async fn sends_only_the_token_over_authenticated_https_and_maps_the_verified_sub
     let configuration = provider.configuration();
     let identity = Identity::parse(&|key| configuration.get(key).cloned())?;
 
-    assert_eq!(identity.authenticate(&bearer()).await, Ok(()));
+    assert_eq!(identity.authenticate(&bearer(), fixed_clock).await, Ok(()));
     Ok(())
 }
 
 #[tokio::test]
 async fn each_access_token_check_uses_current_introspection_and_only_maps_valid_claims()
 -> Result<(), Box<dyn std::error::Error>> {
-    let reply = Arc::new(Mutex::new(active_claims()?));
+    let reply = Arc::new(Mutex::new(active_claims()));
     let state = reply.clone();
     let provider = provider::Provider::start(Router::new().route(
         "/introspect",
@@ -104,9 +105,8 @@ async fn each_access_token_check_uses_current_introspection_and_only_maps_valid_
     let configuration = provider.configuration();
     let identity = Identity::parse(&|key| configuration.get(key).cloned())?;
     let headers = bearer();
-    assert_eq!(identity.authenticate(&headers).await, Ok(()));
+    assert_eq!(identity.authenticate(&headers, fixed_clock).await, Ok(()));
 
-    let now = now_seconds()?;
     for (field, value) in [
         ("token_use", json!("id")),
         ("token_use", json!("refresh")),
@@ -114,30 +114,39 @@ async fn each_access_token_check_uses_current_introspection_and_only_maps_valid_
         ("active", json!(false)),
         ("iss", json!("https://other.invalid")),
         ("aud", json!(["another-api"])),
-        ("exp", json!(now)),
+        ("exp", json!(NOW)),
         ("exp", Value::Null),
-        ("iat", json!(now + 60)),
+        ("iat", json!(NOW + 60)),
         ("iat", Value::Null),
-        ("nbf", json!(now + 60)),
+        ("nbf", json!(NOW + 60)),
         ("sub", json!("")),
         ("sub", Value::Null),
     ] {
-        let mut claims = active_claims()?;
+        let mut claims = active_claims();
         claims[field] = value;
         *reply.lock().map_err(|_| "poisoned synthetic reply")? = claims;
         assert_eq!(
-            identity.authenticate(&headers).await,
+            identity.authenticate(&headers, fixed_clock).await,
             Err(IdentityError::Unauthenticated),
             "{field}"
         );
     }
 
-    let mut claims = active_claims()?;
+    let mut claims = active_claims();
+    claims["iat"] = json!(NOW);
+    claims["nbf"] = json!(NOW);
+    *reply.lock().map_err(|_| "poisoned synthetic reply")? = claims.clone();
+    assert_eq!(identity.authenticate(&headers, fixed_clock).await, Ok(()));
+    assert_eq!(
+        identity.authenticate(&headers, || None).await,
+        Err(IdentityError::Unavailable)
+    );
+
     claims["aud"] = json!(provider::API_AUDIENCE);
     claims["sub"] = json!("unmapped-subject");
     *reply.lock().map_err(|_| "poisoned synthetic reply")? = claims;
     assert_eq!(
-        identity.authenticate(&headers).await,
+        identity.authenticate(&headers, fixed_clock).await,
         Err(IdentityError::Forbidden)
     );
     Ok(())
@@ -150,7 +159,7 @@ async fn refuses_unavailable_introspection_without_following_redirects_or_forwar
     let destination_hits = Arc::new(AtomicUsize::new(0));
     let state = response_index.clone();
     let hits = destination_hits.clone();
-    let active_claims = active_claims()?.to_string();
+    let active_claims = active_claims().to_string();
     let provider = provider::Provider::start(
         Router::new()
             .route(
@@ -210,7 +219,7 @@ async fn refuses_unavailable_introspection_without_following_redirects_or_forwar
     );
     for headers in [HeaderMap::new(), ambiguous] {
         assert_eq!(
-            identity.authenticate(&headers).await,
+            identity.authenticate(&headers, fixed_clock).await,
             Err(IdentityError::Unauthenticated)
         );
     }
@@ -225,7 +234,7 @@ async fn refuses_unavailable_introspection_without_following_redirects_or_forwar
         "unsupported content encoding",
     ] {
         assert_eq!(
-            identity.authenticate(&bearer()).await,
+            identity.authenticate(&bearer(), fixed_clock).await,
             Err(IdentityError::Unavailable),
             "{cause}"
         );
@@ -241,7 +250,7 @@ async fn refuses_unavailable_introspection_without_following_redirects_or_forwar
     );
     let untrusted = Identity::parse(&|key| configuration.get(key).cloned())?;
     assert_eq!(
-        untrusted.authenticate(&bearer()).await,
+        untrusted.authenticate(&bearer(), fixed_clock).await,
         Err(IdentityError::Unavailable)
     );
     assert_eq!(response_index.load(Ordering::SeqCst), 6);

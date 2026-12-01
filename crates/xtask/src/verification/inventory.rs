@@ -894,7 +894,7 @@ pub(super) fn checks() -> Vec<Check> {
                 "browser_owner",
                 "--",
             ],
-            "Browser GET with HTTPS introspection, scoped HTTP projection, and a fresh bounded owner-process decision.",
+            "Browser GET with HTTPS introspection, scoped HTTP projection, fresh owner decisions and cancellation of the owner process group.",
         ),
         check(
             "gateway-query-contracts",
@@ -1263,6 +1263,7 @@ pub(super) fn checks() -> Vec<Check> {
                     args,
                     expected: vec![
                         "browser_get_checks_identity_and_reauthorizes_the_exact_projected_artifact",
+                        "cancelling_authorization_terminates_the_owner_descendant",
                         "installed_owner_uses_exact_scope_and_refuses_nonempty_replies",
                     ],
                     ignored: false,

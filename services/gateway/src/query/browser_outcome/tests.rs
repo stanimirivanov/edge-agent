@@ -5,6 +5,7 @@ use edgeagent_contracts::research::{
     ResearchRecord, ResearchRequest, Unavailable,
 };
 use serde_json::{Value, json};
+use std::time::Duration;
 
 const SCOPE: &str = "private-scope";
 const ID: &str = "request.1";
@@ -122,11 +123,21 @@ async fn projects_only_artifact_fields_with_the_exact_record_digest_and_browser_
         json!({"kind":"artifact","request_id":ID,"digest":DIGEST})
     );
 
-    for (score, expiry) in [(score - 1, expiry), (0, expiry + 1), (0, 124)] {
+    for (score, expiry) in [(score - 1, expiry), (0, expiry + 1)] {
         let projector =
             Projector::outcome(StatusCode::OK, artifact(score, expiry).canonical_bytes()?).await?;
         assert!(projector.client.browser_outcome(SCOPE, ID).await.is_err());
     }
+
+    let projector = Projector::outcome(StatusCode::OK, artifact(0, 124).canonical_bytes()?).await?;
+    let outcome = projector.client.browser_outcome(SCOPE, ID).await?;
+    outcome.ensure_fresh(|| Some(Duration::from_millis(123)))?;
+    assert!(
+        outcome
+            .ensure_fresh(|| Some(Duration::from_millis(124)))
+            .is_err()
+    );
+    assert!(outcome.ensure_fresh(|| None).is_err());
     Ok(())
 }
 

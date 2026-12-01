@@ -1,10 +1,6 @@
 //! Authenticate fresh browser identities against the protected introspection profile.
 
-use std::{
-    collections::HashSet,
-    sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use axum::http::{HeaderMap, StatusCode, header};
 use rustls::{
@@ -107,11 +103,15 @@ impl Identity {
         })
     }
 
-    /// Authenticate a request afresh without forwarding caller claims or headers.
+    /// Authenticate a request afresh and sample time since the Unix epoch after introspection.
     ///
     /// # Errors
     /// Distinguishes invalid identity, an unmapped subject, and unavailable introspection.
-    pub async fn authenticate(&self, headers: &HeaderMap) -> Result<(), IdentityError> {
+    pub async fn authenticate(
+        &self,
+        headers: &HeaderMap,
+        now: impl FnOnce() -> Option<Duration>,
+    ) -> Result<(), IdentityError> {
         let token = bearer(headers).ok_or(IdentityError::Unauthenticated)?;
         let body = form_urlencoded::Serializer::new(String::new())
             .append_pair("token", token)
@@ -155,10 +155,7 @@ impl Identity {
         }
         let checked: Introspection =
             serde_json::from_slice(&body).map_err(|_| IdentityError::Unavailable)?;
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| IdentityError::Unavailable)?
-            .as_secs();
+        let now = now().ok_or(IdentityError::Unavailable)?.as_secs();
         if !checked.active
             || checked.iss.as_deref() != Some(&self.issuer)
             || checked.token_use.as_deref() != Some("access")

@@ -3,12 +3,18 @@ mod browser_identity_support;
 
 use axum::{
     Router,
+    body::Bytes,
     extract::Request,
+    http::StatusCode,
     response::IntoResponse,
     routing::{get, post},
 };
 use browser_identity_support::{API_AUDIENCE, ISSUER, Provider, SUBJECT};
-use edgeagent_contracts::research::ResearchRecord;
+use edgeagent_contracts::{
+    browser_outcome_authorization::research::{Read, Subject},
+    evidence::{EvidenceDigest, EvidenceId},
+    research::ResearchRecord,
+};
 use edgeagent_gateway::browser::{BrowserConfig, router};
 use serde_json::{Value, json};
 use std::{
@@ -17,10 +23,10 @@ use std::{
     os::unix::fs::PermissionsExt as _,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
@@ -30,6 +36,25 @@ use tokio::{
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 const PATH: &str = "/browser/v1/research-requests/browser-1/outcome";
 const AUTH: &str = "Authorization: Bearer synthetic-token\r\n";
+const AUDIENCE: &str = "11111111111111111111111111111111";
+const BROWSER_CONTRACT: &str = "834a3eb812d0f631b9a8503a27d34f7268d06e83fd2f6b070adcbd1f61c514f0";
+const NOW_MS: u64 = 1_700_000_000_000;
+
+fn artifact_subject(digest: &str) -> TestResult<Subject> {
+    Ok(Subject::Artifact {
+        request_id: "browser-1".into(),
+        digest: EvidenceDigest::new(digest)?,
+    })
+}
+
+fn owner_read(subject: Subject) -> TestResult<Vec<u8>> {
+    Ok(serde_json::to_vec(&Read {
+        scope: "configured".into(),
+        audience: EvidenceId::new(AUDIENCE)?,
+        browser_contract: EvidenceDigest::new(BROWSER_CONTRACT)?,
+        subject,
+    })?)
+}
 
 struct Workspace(PathBuf);
 
@@ -113,19 +138,16 @@ async fn browser_get_checks_identity_and_reauthorizes_the_exact_projected_artifa
     fs::create_dir(&temp.0)?;
     let owner = temp.0.join("owner");
     let owner_input = temp.0.join("owner.input");
-    let owner_decision = temp.0.join("owner.decision");
+    let owner_expected = temp.0.join("owner.expected");
+    let owner_unavailable = temp.0.join("owner.unavailable");
     fs::write(
         &owner,
-        "#!/bin/sh\n/bin/cat >\"$0.input\"\nexit \"$(/bin/cat \"$0.decision\")\"\n",
+        "#!/bin/sh\n/bin/cat >\"$0.input\"\n[ -f \"$0.unavailable\" ] && exit 75\n\
+         /usr/bin/cmp -s \"$0.input\" \"$0.expected\" || exit 77\n",
     )?;
     fs::set_permissions(&owner, fs::Permissions::from_mode(0o700))?;
-    fs::write(&owner_decision, "0")?;
 
-    let now = i64::try_from(
-        SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)?
-            .as_millis(),
-    )?;
+    let now = i64::try_from(NOW_MS)?;
     let ResearchRecord::Artifact(mut artifact) = ResearchRecord::decode(include_bytes!(
         "../../../crates/contracts/fixtures/research/v1/artifact.json"
     ))?
@@ -138,40 +160,41 @@ async fn browser_get_checks_identity_and_reauthorizes_the_exact_projected_artifa
     artifact.expires_at_ms = now + 60_000;
     let record = ResearchRecord::Artifact(artifact.clone());
     let digest = record.digest()?;
+    fs::write(&owner_expected, owner_read(artifact_subject(&digest)?)?)?;
     let projector_calls = Arc::new(AtomicUsize::new(0));
-    let pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let observed = projector_calls.clone();
-    let pending_response = pending.clone();
-    let projection = record.canonical_bytes()?;
+    let projection = Arc::new(Mutex::new((StatusCode::OK, record.canonical_bytes()?)));
+    let projector_reply = projection.clone();
     let projector = Server::start(Router::new().route(
         "/internal/v1/research-requests/configured/browser-1/outcome",
         get(move |incoming: Request| {
             let observed = observed.clone();
-            let projection = projection.clone();
-            let pending = pending_response.clone();
+            let reply = projector_reply.clone();
             async move {
                 observed.fetch_add(1, Ordering::SeqCst);
                 assert!(!incoming.headers().contains_key("authorization"));
                 assert!(!incoming.headers().contains_key("x-caller-scope"));
-                if pending.load(Ordering::SeqCst) {
-                    return (
-                        axum::http::StatusCode::ACCEPTED,
-                        [("content-type", "application/json")],
-                        r#"{"status":"pending"}"#,
-                    )
-                        .into_response();
-                }
-                ([("content-type", "application/json")], projection).into_response()
+                let Ok(reply) = reply.lock() else {
+                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                };
+                let (status, projection) = reply.clone();
+                (status, [("content-type", "application/json")], projection).into_response()
             }
         }),
     ))
     .await?;
     let provider = Provider::start(Router::new().route(
         "/introspect",
-        post(move || async move {
+        post(move |body: Bytes| async move {
+            let active = !body.starts_with(b"token=inactive-token&");
+            let subject = if body.starts_with(b"token=unmapped-token&") {
+                "unmapped-subject"
+            } else {
+                SUBJECT
+            };
             (
                 [("content-type", "application/json")],
-                json!({"active":true,"iss":ISSUER,"aud":API_AUDIENCE,"sub":SUBJECT,
+                json!({"active":active,"iss":ISSUER,"aud":API_AUDIENCE,"sub":subject,
                     "token_use":"access","iat":now/1000-1,"exp":now/1000+60})
                 .to_string(),
             )
@@ -186,10 +209,7 @@ async fn browser_get_checks_identity_and_reauthorizes_the_exact_projected_artifa
             "https://research.example.test".into(),
         ),
         ("EDGEAGENT_GATEWAY_BROWSER_SCOPE", "configured".into()),
-        (
-            "EDGEAGENT_GATEWAY_BROWSER_AUDIENCE",
-            "11111111111111111111111111111111".into(),
-        ),
+        ("EDGEAGENT_GATEWAY_BROWSER_AUDIENCE", AUDIENCE.into()),
         (
             "EDGEAGENT_GATEWAY_PROJECTOR_URL",
             format!("http://{}", projector.0),
@@ -219,9 +239,10 @@ async fn browser_get_checks_identity_and_reauthorizes_the_exact_projected_artifa
             "postgresql://test@127.0.0.1/test".into(),
         ),
     ]);
-    let gateway = Server::start(router(BrowserConfig::parse(|name| {
-        profile.get(name).cloned()
-    })?))
+    let gateway = Server::start(router(BrowserConfig::parse_with_clock(
+        |name| profile.get(name).cloned(),
+        || Some(Duration::from_millis(NOW_MS)),
+    )?))
     .await?;
     let missing = gateway.request("GET", PATH, "").await?;
     assert!(
@@ -231,6 +252,22 @@ async fn browser_get_checks_identity_and_reauthorizes_the_exact_projected_artifa
             .contains("www-authenticate: bearer")
     );
     expect(missing, 401, json!({"status":"unauthenticated"}))?;
+    expect(
+        gateway
+            .request("GET", PATH, "Authorization: Bearer inactive-token\r\n")
+            .await?,
+        401,
+        json!({"status":"unauthenticated"}),
+    )?;
+    expect(
+        gateway
+            .request("GET", PATH, "Authorization: Bearer unmapped-token\r\n")
+            .await?,
+        403,
+        json!({"status":"forbidden"}),
+    )?;
+    assert_eq!(projector_calls.load(Ordering::SeqCst), 0);
+    assert!(!owner_input.exists());
     expect(
         gateway
             .request("GET", &format!("{PATH}?scope=forged"), AUTH)
@@ -287,25 +324,63 @@ async fn browser_get_checks_identity_and_reauthorizes_the_exact_projected_artifa
         checked["subject"],
         json!({"kind":"artifact","request_id":"browser-1","digest":digest})
     );
-    assert_eq!(
-        checked["browser_contract"],
-        "834a3eb812d0f631b9a8503a27d34f7268d06e83fd2f6b070adcbd1f61c514f0"
-    );
-    fs::write(&owner_decision, "77")?;
+    assert_eq!(checked["browser_contract"], BROWSER_CONTRACT);
+    let mut stale = artifact.clone();
+    stale.ranking[0].score_ppm -= 1;
+    let stale = ResearchRecord::Artifact(stale);
+    let stale_digest = stale.digest()?;
+    *projection
+        .lock()
+        .map_err(|_| "poisoned Projection fixture")? = (StatusCode::OK, stale.canonical_bytes()?);
     expect(
         gateway.request("GET", PATH, AUTH).await?,
         403,
         json!({"status":"forbidden"}),
     )?;
-    fs::write(&owner_decision, "75")?;
+    assert_eq!(
+        fs::read(&owner_input)?,
+        owner_read(artifact_subject(&stale_digest)?)?
+    );
+
+    let mut expired = artifact;
+    expired.request.decision_at_ms = now - 60_000;
+    expired.expires_at_ms = now;
+    let expired = ResearchRecord::Artifact(expired);
+    let expired_read = owner_read(artifact_subject(&expired.digest()?)?)?;
+    *projection
+        .lock()
+        .map_err(|_| "poisoned Projection fixture")? = (StatusCode::OK, expired.canonical_bytes()?);
+    expect(
+        gateway.request("GET", PATH, AUTH).await?,
+        403,
+        json!({"status":"forbidden"}),
+    )?;
+    assert_eq!(fs::read(&owner_input)?, expired_read);
+    fs::remove_file(&owner_input)?;
+    fs::write(&owner_expected, &expired_read)?;
     expect(
         gateway.request("GET", PATH, AUTH).await?,
         503,
         json!({"status":"unavailable"}),
     )?;
-    assert_eq!(projector_calls.load(Ordering::SeqCst), 3);
-    pending.store(true, Ordering::SeqCst);
-    fs::write(&owner_decision, "77")?;
+    assert_eq!(fs::read(&owner_input)?, expired_read);
+
+    *projection
+        .lock()
+        .map_err(|_| "poisoned Projection fixture")? = (StatusCode::OK, record.canonical_bytes()?);
+    fs::write(&owner_unavailable, "")?;
+    expect(
+        gateway.request("GET", PATH, AUTH).await?,
+        503,
+        json!({"status":"unavailable"}),
+    )?;
+    fs::remove_file(owner_unavailable)?;
+    assert_eq!(projector_calls.load(Ordering::SeqCst), 5);
+
+    *projection
+        .lock()
+        .map_err(|_| "poisoned Projection fixture")? =
+        (StatusCode::ACCEPTED, br#"{"status":"pending"}"#.to_vec());
     expect(
         gateway.request("GET", PATH, AUTH).await?,
         403,
@@ -313,7 +388,7 @@ async fn browser_get_checks_identity_and_reauthorizes_the_exact_projected_artifa
     )?;
     let checked: Value = serde_json::from_slice(&fs::read(&owner_input)?)?;
     assert_eq!(checked["subject"], json!({"kind":"observation"}));
-    fs::write(&owner_decision, "0")?;
+    fs::write(&owner_expected, owner_read(Subject::Observation)?)?;
     expect(
         gateway.request("GET", PATH, AUTH).await?,
         202,
