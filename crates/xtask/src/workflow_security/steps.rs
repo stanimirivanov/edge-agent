@@ -65,7 +65,11 @@ pub(super) fn check(
             "{location}: must specify exactly one literal run or reviewed uses action"
         ));
     }
-    if field(step, "if").is_some() && !super::gates::diagnostic_or_cleanup(name, job_id, step) {
+    let allowed_condition = super::gates::diagnostic_or_cleanup(name, job_id, step)
+        || (name == "release-images.yml"
+            && job_id == "publish"
+            && super::release::gateway_handoff_step(step));
+    if field(step, "if").is_some() && !allowed_condition {
         problems.push(format!(
             "{location}.if: validation and security steps must not be conditional"
         ));

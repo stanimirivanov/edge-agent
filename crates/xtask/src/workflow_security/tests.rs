@@ -980,3 +980,47 @@ fn native_audits_require_an_executable_expiry_preflight_before_the_action() {
         );
     }
 }
+
+#[test]
+fn gateway_handoff_requires_the_published_digest_and_gateway_only_scope()
+-> Result<(), Box<dyn std::error::Error>> {
+    let name = "release-images.yml";
+    reject(
+        name,
+        "if: matrix.service == 'gateway'",
+        "if: matrix.service == 'research'",
+        "Gateway handoff",
+    );
+    reject(
+        name,
+        "predicate-path: artifacts/gateway-deployment-handoff.json",
+        "predicate-path: artifacts/untrusted.json",
+        "Gateway handoff",
+    );
+    reject(
+        name,
+        "--signer-digest \"${SOURCE_REVISION}\"",
+        "--signer-digest \"${DIGEST}\"",
+        "Gateway handoff",
+    );
+    reject(
+        name,
+        "--bundle-from-oci",
+        "--bundle artifacts/untrusted.json",
+        "Gateway handoff",
+    );
+
+    let start = "      - name: Generate the Gateway deployment handoff\n";
+    let (release, handoff) = source(name)
+        .split_once(start)
+        .ok_or("missing Gateway handoff steps")?;
+    let sign = "      - name: Sign immutable image digest\n";
+    let changed = release.replace(sign, &format!("{start}{handoff}{sign}"));
+    assert!(
+        check_source(name, &changed)
+            .iter()
+            .any(|problem| problem.contains("Gateway handoff must follow")),
+        "handoff publication must follow existing signature and attestation verification"
+    );
+    Ok(())
+}

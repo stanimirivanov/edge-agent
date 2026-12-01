@@ -10,6 +10,7 @@ import re
 import sys
 import tomllib
 
+from gateway_handoff import PREDICATE_TYPE
 from prepare_release import ReleasePlanError, build_release_plan
 from verify_supply_chain import load_artifact_specs, load_tool_policy
 
@@ -174,6 +175,9 @@ def check_workflow(
         "gh attestation verify": "attestation verification",
         "--predicate-type https://slsa.dev/provenance/v1": "provenance verification",
         "--predicate-type https://cyclonedx.org/bom": "SBOM verification",
+        "scripts/gateway_handoff.py write": "Gateway handoff generation",
+        f"predicate-type: {PREDICATE_TYPE}": "Gateway handoff attestation",
+        "scripts/gateway_handoff.py verify": "verified Gateway handoff comparison",
     }
     problems = [
         Problem(relative, f"missing {purpose}: {fragment}")
@@ -192,10 +196,10 @@ def check_workflow(
     if syft_fragment not in workflow:
         problems.append(Problem(relative, f"missing immutable action: {syft_fragment}"))
     attest_sha = policy.actions["attest"][1]
-    if workflow.count(f"uses: actions/attest@{attest_sha}") != 2:
-        problems.append(Problem(relative, "release must create provenance and SBOM attestations"))
-    if workflow.count("push-to-registry: true") != 2:
-        problems.append(Problem(relative, "both attestations must be attached to the image digest"))
+    if workflow.count(f"uses: actions/attest@{attest_sha}") != 3:
+        problems.append(Problem(relative, "release must create provenance, SBOM, and Gateway handoff attestations"))
+    if workflow.count("push-to-registry: true") != 3:
+        problems.append(Problem(relative, "all release attestations must be attached to the image digest"))
     if workflow.count("timeout-minutes:") != 2:
         problems.append(Problem(relative, "release planner and publisher must have timeouts"))
     if "workflow_dispatch:" in workflow:

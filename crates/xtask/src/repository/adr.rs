@@ -21,7 +21,7 @@ struct PublishedIdentity {
     title: &'static str,
 }
 
-const PUBLISHED_ADRS: [PublishedIdentity; 140] = [
+const PUBLISHED_ADRS: [PublishedIdentity; 141] = [
     PublishedIdentity {
         number: 1,
         path: "docs/decisions/0001-use-a-rust-workspace-with-multiple-deployables.md",
@@ -721,6 +721,11 @@ const PUBLISHED_ADRS: [PublishedIdentity; 140] = [
         number: 140,
         path: "docs/decisions/0140-keep-the-gateway-browser-listener-on-pod-loopback.md",
         title: "Keep the Gateway browser listener on pod loopback",
+    },
+    PublishedIdentity {
+        number: 141,
+        path: "docs/decisions/0141-attest-the-gateway-deployment-handoff.md",
+        title: "Attest the Gateway deployment handoff",
     },
 ];
 

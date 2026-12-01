@@ -4,7 +4,8 @@
 
 - A pushed `vMAJOR.MINOR.PATCH` or SemVer prerelease tag publishes all deployables declared in `deploy/images.toml`.
 - Each Linux AMD64 image is built once, published to GHCR, addressed by digest, and never rebuilt per cloud.
-- GitHub OIDC creates provenance and CycloneDX SBOM attestations; Cosign adds and immediately verifies a keyless signature.
+- GitHub OIDC creates provenance and CycloneDX SBOM attestations. Cosign signs and verifies each image by digest.
+- Gateway adds an attested deployment handoff for the browser session profile and both Browser API schemas.
 - Release automation grants write access only to packages, attestations, artifact metadata, and the ephemeral OIDC token.
 - Consumers and deployment profiles must verify the digest, workflow identity, issuer, provenance, and SBOM before promotion.
 
@@ -38,7 +39,9 @@ gate. For each deployable the publish job:
 4. scans that exact registry digest with pinned Syft and emits CycloneDX 1.6;
 5. attaches GitHub build-provenance and SBOM attestations to the digest;
 6. signs the digest keylessly with Cosign and GitHub OIDC; and
-7. verifies the signature and both attestation predicate types before success.
+7. verifies the signature and both attestation predicate types; and
+8. for Gateway, attaches its deployment handoff to the same digest, then
+   retrieves and verifies the attestation from GHCR before success.
 
 The workflow never publishes a `latest` tag. Tags are discovery aliases only;
 deployment configuration must pin the verified `sha256:` digest.
@@ -82,12 +85,51 @@ gh attestation verify \
 Successful tag discovery without these checks is insufficient promotion
 evidence.
 
+## Gateway deployment handoff
+
+The Gateway workflow uses the source-owned [runtime declaration](../../deploy/gateway-browser.toml),
+the OCI build inventory, and both Browser API publications from the tag's source.
+The handoff binds the source tag and commit, image repository and digest, launch
+command and runtime identity, loopback listener and same-origin proxy, session
+storage, required owner services and configuration references. The generator
+hashes the exact published OpenAPI bytes and checks each supplied manifest.
+
+Gateway's handoff uses the v1 predicate type
+`https://github.com/stanimirivanov/edge-agent/attestations/gateway-deployment-handoff/v1`.
+Obtain the digest, tag, and revision from the reviewed release selection. With
+GHCR read access, retrieve and authenticate the predicate by digest:
+
+```bash
+repo=stanimirivanov/edge-agent
+# Set image_ref to the reviewed image@sha256 reference, release_tag to the tag,
+# and source_revision to the corresponding reviewed full commit.
+gh attestation verify "oci://$image_ref" --repo "$repo" --bundle-from-oci \
+  --signer-workflow "$repo/.github/workflows/release-images.yml" \
+  --signer-digest "$source_revision" --source-digest "$source_revision" \
+  --source-ref "refs/tags/$release_tag" --deny-self-hosted-runners \
+  --predicate-type "https://github.com/$repo/attestations/gateway-deployment-handoff/v1" \
+  --format json > gateway-handoff-verification.json
+
+jq -e '
+  map(.verificationResult.statement.predicate) | unique |
+  if length == 1 then .[0] else error("Expected one Gateway handoff") end
+' gateway-handoff-verification.json
+```
+
+Check the attestation subject and predicate image and source against the
+reviewed selection. Verify the image signature, provenance and SBOM as above.
+Use both Browser API pins for coexistence and rollback checks. The listener
+probe establishes that the local socket is bound. Target-profile dependency
+readiness, resource sizing and termination budgets require separate evidence.
+See the [Gateway handoff decision](../decisions/0141-attest-the-gateway-deployment-handoff.md)
+and [GitHub CLI verification guide](https://cli.github.com/manual/gh_attestation_verify).
+
 ## Failure, recovery, and rollback
 
 A matrix failure can leave a published image without its full evidence set.
 Such an image is not releasable. Diagnose the failed service and rerun only
 failed jobs from the same tag and commit; never deploy an image until the
-workflow's signature and both attestation verifications succeed.
+workflow's signature and required attestation verifications succeed.
 
 If a tag was created for the wrong commit, do not reuse it. Publish a new SemVer
 tag and treat the earlier digest as withdrawn. Rollback means selecting a prior

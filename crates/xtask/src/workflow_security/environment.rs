@@ -35,6 +35,26 @@ pub(super) fn job(name: &str, id: &str, node: &Yaml, problems: &mut Vec<String>)
 
 pub(super) fn step(name: &str, job: &str, step: &Yaml, location: &str, problems: &mut Vec<String>) {
     let run = text(step, "run").unwrap_or("");
+    if name == "release-images.yml" && job == "publish" {
+        if super::release::is_handoff_write(run) {
+            check(
+                step,
+                super::release::HANDOFF_ENV,
+                &format!("{location}.env"),
+                problems,
+            );
+            return;
+        }
+        if super::release::is_handoff_verification(run) {
+            let expected = [
+                super::release::HANDOFF_ENV,
+                &[("GH_TOKEN", "${{ github.token }}")],
+            ]
+            .concat();
+            check(step, &expected, &format!("{location}.env"), problems);
+            return;
+        }
+    }
     let expected: &[(&str, &str)] = match (name, job) {
         ("repository-quality.yml", "local-platform-smoke")
             if run == "cargo xtask verify sqlx-metadata" =>
