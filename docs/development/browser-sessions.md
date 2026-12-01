@@ -118,6 +118,34 @@ access-token expiry. A separate code exchange in the same realm checks
 active access introspection and refusal of ID, refresh, and offline tokens.
 The runner removes its container and private fixture credentials.
 
+## Qualify the packaged Gateway browser profile
+
+The Gateway OCI image ships the matching Research and MarketData executables
+at `/edgeagent-owner/edgeagent-research` and
+`/edgeagent-owner/edgeagent-market-data`. Set the browser owner binary settings
+to those paths. The same-origin HTTPS proxy routes the browser paths to the
+dedicated loopback listener in the Gateway pod's network namespace. See
+[ADR-0140](../decisions/0140-keep-the-gateway-browser-listener-on-pod-loopback.md).
+
+The standard container smoke gate runs both packaged executables with networking
+disabled and a read-only filesystem. For the full packaged browser journey,
+run from the repository root with Docker, OpenSSL, Node.js, and the UI workspace's
+Playwright and Chromium installed.
+
+```sh
+playwright_module=$(cd ../edge-agent-ui/apps/web-e2e && node -p 'require.resolve("@playwright/test")')
+EDGEAGENT_GATEWAY_PROOF_PLAYWRIGHT="$playwright_module" make image-smoke PYTHON=python3
+```
+
+The packaged proof uses isolated PostgreSQL, JetStream, and Keycloak, with a
+synthetic Research artifact projected by the actual Audit Projector. The Gateway
+process and its owner checks run in the built image. The test revokes and restores
+the MarketData review between protected reads. It also exercises sign-in,
+callback replay, local sign-out and access-token expiry. Linux host networking
+gives the fixture proxy and image a common loopback. The invoking non-root
+identity owns the writable synthetic MarketData fixture. GitOps separately
+qualifies pod networking, storage permissions and ingress in the target profile.
+
 ## Roll back the session profile
 
 Remove the session routes from the proxy and stop the session listener.

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, X509Certificate } from "node:crypto";
 import { readFile, unlink, writeFile } from "node:fs/promises";
 import { request } from "node:https";
@@ -17,9 +18,36 @@ const spki = createHash("sha256")
   .digest("base64");
 const cookieName = "__Host-edgeagent_session";
 const sessionPath = "/browser/v1/session";
-const outcomePath = "/browser/v1/research-requests/browser-1/outcome";
+const expected = fixture.outcome ?? {
+  request_id: "browser-1",
+  ranking: [{ instrument: "AAA", score_ppm: 10000 }],
+};
+const outcomePath = `/browser/v1/research-requests/${expected.request_id}/outcome`;
 const signOutPath = `${sessionPath}/sign-out`;
 const ownerDenial = join(proofDir, "deny");
+
+async function setOwnerDenied(denied) {
+  if (!fixture.market_review) {
+    if (denied) await writeFile(ownerDenial, "");
+    else await unlink(ownerDenial);
+    return;
+  }
+  const { binary, environment, agreement, ...review } = fixture.market_review;
+  execFileSync(binary, ["offline-browser-outcome-review", agreement], {
+    input: JSON.stringify({
+      agreement,
+      audience: review.audience,
+      browser_contract: review.browser_contract,
+      decision: denied ? "revoke" : "allow",
+      expires_at_ms: review.expires_at_ms,
+      revision: denied ? 2 : 3,
+      valid_from_ms: review.valid_from_ms,
+    }) + "\n",
+    env: environment,
+    stdio: ["pipe", "ignore", "ignore"],
+    timeout: 10000,
+  });
+}
 
 function tlsRequest(url, { headers = {}, method = "GET", form } = {}) {
   return new Promise((resolve, reject) => {
@@ -197,15 +225,15 @@ try {
   const outcome = await browserRead(page, outcomePath);
   expectState(outcome, 200);
   assert.equal(outcome.body.status, "artifact");
-  assert.equal(outcome.body.request_id, "browser-1");
-  assert.deepEqual(outcome.body.ranking, [{ instrument: "AAA", score_ppm: 10000 }]);
+  assert.equal(outcome.body.request_id, expected.request_id);
+  assert.deepEqual(outcome.body.ranking, expected.ranking);
 
   expectState(await browserRead(page, outcomePath, {
     headers: { Authorization: "Bearer fixture-caller-supplied" },
   }), 400, { status: "invalid_request" });
-  await writeFile(ownerDenial, "");
+  await setOwnerDenied(true);
   expectState(await browserRead(page, outcomePath), 403, { status: "forbidden" });
-  await unlink(ownerDenial);
+  await setOwnerDenied(false);
   expectState(await browserRead(page, outcomePath), 200);
   assert.ok((await tlsRequest(`${origin}${signOutPath}`, {
     headers: { ...credential, Origin: "https://foreign.invalid" },
