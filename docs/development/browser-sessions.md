@@ -83,6 +83,32 @@ The default gate exercises both listener profiles with synthetic HTTP and
 HTTPS fixtures. Qualify the session profile separately with a real browser
 and a pinned isolated Keycloak realm using invented identities and outcomes.
 
+### Isolated Keycloak browser qualification
+
+Run from the backend repository root with Docker, OpenSSL, Python 3, Node.js,
+and the UI workspace's Playwright package and Chromium installed.
+
+```sh
+cargo build --locked -p edgeagent-gateway
+playwright_module=$(cd ../edge-agent-ui/apps/web-e2e && node -p 'require.resolve("@playwright/test")')
+python3 scripts/gateway_keycloak/verify.py \
+  --gateway-binary "${CARGO_TARGET_DIR:-target}/debug/edgeagent-gateway" \
+  --playwright-module "$playwright_module"
+```
+
+The runner starts Keycloak 26.8.2 by image digest, the Gateway binary, and a
+fixture same-origin HTTPS proxy. Keycloak and the browser listener use
+separate hosts on loopback. The fixture certificate is pinned for Chromium.
+Gateway verifies the private CA and the realm hostname. The fixture uses an
+invented identity, a synthetic Projection reply, and an owner double that
+checks the exact Research subject.
+
+The journey exercises sign-in, callback replay, a scoped Research result,
+current owner denial, local sign-out and cookie replay, and natural
+access-token expiry. A separate code exchange in the same realm checks
+active access introspection and refusal of ID, refresh, and offline tokens.
+The runner removes its container and private fixture credentials.
+
 ## Roll back the session profile
 
 Remove the session routes from the proxy and stop the session listener.
