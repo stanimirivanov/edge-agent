@@ -225,6 +225,21 @@ impl Executor for ProcessExecutor<'_> {
                     _ => Err(format!("requires executable {name}")),
                 }
             }
+            Requirement::Python => {
+                match Command::new(&self.options.python)
+                    .args([
+                        "-c",
+                        "import sys\nraise SystemExit(sys.version_info < (3, 11))",
+                    ])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                {
+                    Ok(status) if status.success() => Ok(()),
+                    _ => Err(format!("requires {}", requirement.display())),
+                }
+            }
             Requirement::ExecutableOrEnvironment(default, variable) => {
                 let executable =
                     resolve_executable_choice(default, variable, env::var_os(variable))?;

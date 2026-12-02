@@ -210,6 +210,22 @@ class GatewayHandoffTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("invalid Gateway database compatibility declaration", result.stderr)
 
+    def test_refuses_oversized_evidence_before_decoding_json(self) -> None:
+        verified = self.directory / "verified.json"
+        observation = self.directory / "observation.json"
+        for evidence, command, argument in (
+            (self.output, "verify", ("--verification", str(verified))),
+            (verified, "verify", ("--verification", str(verified))),
+            (observation, "check-database", ("--observation", str(observation))),
+        ):
+            with self.subTest(evidence=evidence.name):
+                generated = self.generate()
+                self.assertEqual(generated.returncode, 0, generated.stderr)
+                evidence.write_bytes(b"!" + b" " * (2 * 1024 * 1024))
+                result = self.run_script(command, "--handoff", str(self.output), *argument)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Gateway evidence exceeds the 2 MiB input limit", result.stderr)
+
     def test_database_observation_requires_the_exact_ordered_histories_for_both_owners(self) -> None:
         result = self.generate()
         self.assertEqual(result.returncode, 0, result.stderr)

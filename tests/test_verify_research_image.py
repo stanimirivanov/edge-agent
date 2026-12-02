@@ -11,6 +11,28 @@ from scripts import verify_research_image as supervisor
 
 
 class ResearchImageTests(unittest.TestCase):
+    def test_fixture_nonce_binds_postgres_startup_to_the_focused_check(self) -> None:
+        def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(command, 0)
+
+        with (
+            patch.dict(supervisor.os.environ, {
+                "EDGEAGENT_GATEWAY_PROOF_PLAYWRIGHT": "",
+                "EDGEAGENT_IMAGE_PROOF_POSTGRES_NONCE": "ambient",
+            }),
+            patch.object(supervisor, "docker", side_effect=[
+                "pg-id", "nats-id", "127.0.0.1:15436", "127.0.0.1:15438",
+            ]) as docker,
+            patch.object(supervisor.subprocess, "run", side_effect=run) as invoked,
+            patch.object(supervisor.socket, "create_connection", return_value=MagicMock()),
+        ):
+            self.assertEqual(supervisor.main(), 0)
+        postgres = docker.call_args_list[0].args
+        [qualification] = [call for call in invoked.call_args_list if call.args[0][0] == "cargo"]
+        nonce = qualification.kwargs["env"]["EDGEAGENT_IMAGE_PROOF_POSTGRES_NONCE"]
+        self.assertRegex(nonce, r"^[0-9a-f]{32}$")
+        self.assertIn(f"edgeagent.image_proof_nonce={nonce}", postgres)
+
     def test_failed_qualification_removes_owned_dependencies(self) -> None:
         def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
             return subprocess.CompletedProcess(command, 1 if command[0] == "cargo" else 0)

@@ -28,6 +28,7 @@ def main() -> int:
     root = Path(__file__).resolve().parent.parent
     profiles = tomllib.loads((root / "deploy/local/stack.toml").read_text(encoding="utf-8"))
     prefix = f"edgeagent-owner-{uuid.uuid4().hex}"
+    postgres_nonce = uuid.uuid4().hex
     pg, nats = f"{prefix}-pg", f"{prefix}-nats"
     owned: list[str] = []
     try:
@@ -40,7 +41,8 @@ def main() -> int:
              "POSTGRES_PASSWORD=image-proof", "-e", "POSTGRES_DB=edgeagent"],
              ["-c", "log_destination=jsonlog", "-c", "logging_collector=on",
               "-c", "log_statement=all", "-c", "log_parameter_max_length=0",
-              "-c", "log_rotation_age=0", "-c", "log_rotation_size=0"]),
+              "-c", "log_rotation_age=0", "-c", "log_rotation_size=0",
+              "-c", f"edgeagent.image_proof_nonce={postgres_nonce}"]),
             (nats, "nats", 4222, [], ["-js"]),
         ]:
             owned.append(name)
@@ -65,6 +67,7 @@ def main() -> int:
         environment = os.environ.copy()
         environment.update(
             EDGEAGENT_POSTGRES_URL=f"postgresql://edgeagent:image-proof@127.0.0.1:{pg_port}/edgeagent",
+            EDGEAGENT_IMAGE_PROOF_POSTGRES_NONCE=postgres_nonce,
             EDGEAGENT_NATS_URL=f"nats://127.0.0.1:{nats_port}",
             EDGEAGENT_RESEARCH_IMAGE="edgeagent-ci/research:test",
             EDGEAGENT_GATEWAY_BROWSER_IMAGE_PROOF="edgeagent-ci/gateway:test",

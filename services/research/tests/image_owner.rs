@@ -6,6 +6,7 @@ use edgeagent_contracts::research::{ResearchArtifact, ResearchRecord};
 use futures_util::FutureExt;
 use process_support::*;
 use serde_json::{Value, json};
+use sqlx::{Connection as _, PgConnection};
 use std::{
     io::Write as _, os::unix::fs::OpenOptionsExt as _, panic::AssertUnwindSafe, path::Path,
     process::Stdio, time::Duration,
@@ -96,16 +97,42 @@ async fn run_owner(
     result?
 }
 
-async fn qualify_database(h: &Journey) -> Result {
-    // The test runner enables private JSON statement logs on its disposable PostgreSQL.
-    const MAX_LOG_BYTES: i64 = 16 * 1024 * 1024;
-    let log: Option<String> =
-        sqlx::query_scalar("SELECT pg_read_file(pg_current_logfile('jsonlog'), 0, $1, true)")
-            .bind(MAX_LOG_BYTES + 1)
-            .fetch_one(&h.research.pool)
+async fn connect_to_synthetic_database(nonce: &str) -> Result<PgConnection> {
+    if nonce.len() != 32 || !nonce.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("invalid synthetic PostgreSQL fixture identity".into());
+    }
+    if std::env::var_os("PGOPTIONS").is_some() {
+        return Err("synthetic PostgreSQL fixture rejects PGOPTIONS".into());
+    }
+    let url = std::env::var("EDGEAGENT_POSTGRES_URL")?;
+    edgeagent_research::runtime::local(&url, &["postgres", "postgresql"])?;
+    let mut connection = PgConnection::connect(&url)
+        .await
+        .map_err(|_| "synthetic PostgreSQL fixture is unavailable")?;
+    let observed: Option<String> =
+        sqlx::query_scalar("SELECT current_setting('edgeagent.image_proof_nonce', true)")
+            .fetch_one(&mut connection)
             .await
-            .map_err(|_| "synthetic PostgreSQL migration receipts are unavailable")?;
-    let log = log.ok_or("synthetic PostgreSQL migration receipts are missing")?;
+            .map_err(|_| "synthetic PostgreSQL fixture identity is unavailable")?;
+    if observed.as_deref() != Some(nonce) {
+        return Err("synthetic PostgreSQL fixture identity does not match".into());
+    }
+    Ok(connection)
+}
+
+async fn qualify_database(h: &Journey, connection: &mut PgConnection, nonce: &str) -> Result {
+    // Read statement logs only on the supervisor-owned synthetic server.
+    const MAX_LOG_BYTES: i64 = 16 * 1024 * 1024;
+    let log: Option<String> = sqlx::query_scalar(
+        "SELECT CASE WHEN current_setting('edgeagent.image_proof_nonce', true) = $1 \
+         THEN pg_read_file(pg_current_logfile('jsonlog'), 0, $2, true) END",
+    )
+    .bind(nonce)
+    .bind(MAX_LOG_BYTES + 1)
+    .fetch_one(connection)
+    .await
+    .map_err(|_| "synthetic PostgreSQL migration receipts are unavailable")?;
+    let log = log.ok_or("synthetic PostgreSQL fixture receipts are missing")?;
     if i64::try_from(log.len())? > MAX_LOG_BYTES {
         return Err(
             "synthetic PostgreSQL migration receipts exceed the qualification limit".into(),
@@ -255,6 +282,9 @@ async fn browser(h: &Journey, artifact: &ResearchArtifact, image: &str) -> Resul
 #[tokio::test]
 #[ignore = "requires built Research image and isolated PostgreSQL/NATS through image-smoke"]
 async fn packaged_owner_read_completes_and_foreign_evidence_fails_closed() -> Result {
+    let nonce = std::env::var("EDGEAGENT_IMAGE_PROOF_POSTGRES_NONCE")
+        .map_err(|_| "missing synthetic PostgreSQL fixture identity")?;
+    let mut fixture_database = connect_to_synthetic_database(&nonce).await?;
     for foreign in [false, true] {
         let mut h = Journey::with_research_migrations(&[
             edgeagent_research_postgres::explanation_qualification::MIGRATION,
@@ -264,9 +294,6 @@ async fn packaged_owner_read_completes_and_foreign_evidence_fails_closed() -> Re
         .await?;
         let tested = AssertUnwindSafe(async {
             h.seed_history().await?;
-            if !foreign {
-                qualify_database(&h).await?;
-            }
             h.start_servers().await?;
             let request = h.intent(5)?;
             assert_eq!(h.request("POST", "/v1/research-requests", &serde_json::to_vec(&request)?).await?.0, 202);
@@ -308,6 +335,7 @@ async fn packaged_owner_read_completes_and_foreign_evidence_fails_closed() -> Re
                     .fetch_one(&h.research.pool).await?, 2);
                 let gateway = std::env::var("EDGEAGENT_GATEWAY_BROWSER_IMAGE_PROOF")?;
                 browser(&h, &artifact, &gateway).await?;
+                qualify_database(&h, &mut fixture_database, &nonce).await?;
             }
             Ok(())
         }).catch_unwind().await;

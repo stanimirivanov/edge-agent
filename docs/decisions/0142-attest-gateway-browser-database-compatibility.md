@@ -55,7 +55,9 @@ migrations.
 ## Security and operations
 
 The image smoke prerequisite uses statement logs only on its disposable
-synthetic PostgreSQL instance and keeps the resulting receipts inside the proof.
+synthetic PostgreSQL instance. The proof checks a fresh supervisor-generated
+fixture nonce before schema preparation and again before reading the statement
+log. It keeps the resulting receipts inside the proof.
 Current owner preparation paths provide no durable production observation
 under this decision. A future GitOps gate needs a trusted source of complete
 owner observations and separate target-profile qualification.

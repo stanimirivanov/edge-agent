@@ -22,6 +22,7 @@ PREDICATE_TYPES = {
 }
 PREDICATE_TYPE = PREDICATE_TYPES[SCHEMA_VERSION]
 CONTRACT_VERSION = "1.0.0"
+MAX_EVIDENCE_BYTES = 2 * 1024 * 1024
 
 
 def read_toml(path: Path) -> dict:
@@ -91,7 +92,11 @@ def read_unique_json(path: Path) -> object:
             raise ValueError("Gateway evidence has duplicate JSON fields")
         return fields
 
-    return json.loads(path.read_bytes(), object_pairs_hook=unique_fields)
+    with path.open("rb") as source:
+        evidence = source.read(MAX_EVIDENCE_BYTES + 1)
+    if len(evidence) > MAX_EVIDENCE_BYTES:
+        raise ValueError("Gateway evidence exceeds the 2 MiB input limit")
+    return json.loads(evidence, object_pairs_hook=unique_fields)
 
 
 def check_verified_handoff(handoff_path: Path, verification_path: Path) -> None:

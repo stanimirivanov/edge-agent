@@ -22,6 +22,7 @@ def applied_checksums(schemas: dict[str, str]) -> dict[str, list[str]]:
     starts = {f"CREATE SCHEMA {schema}": owner for owner, schema in schemas.items()}
     transactions: set[str] = set()
     active: dict[str, str] = {}
+    preparers: dict[str, str] = {}
     committed = {}
     checksums: dict[str, list[str]] = {}
     for line in sys.stdin.buffer:
@@ -29,13 +30,17 @@ def applied_checksums(schemas: dict[str, str]) -> dict[str, list[str]]:
             # PostgreSQL may have just started writing its final log line.
             break
         entry = json.loads(line)
+        if not isinstance(entry, dict) or not isinstance(entry.get("message"), str):
+            raise TypeError("invalid synthetic PostgreSQL log entry")
         session = entry.get("session_id")
+        if session is not None and not isinstance(session, str):
+            raise TypeError("invalid synthetic PostgreSQL log session")
         if not session:
             continue
         owner = active.get(session)
         if owner and entry.get("error_severity") in {"ERROR", "FATAL", "PANIC"}:
             raise ValueError(f"synthetic {owner} migration transaction failed")
-        message = entry.get("message", "")
+        message = entry["message"]
         if not message.startswith("statement: "):
             if owner and message.startswith("execute "):
                 raise ValueError(f"synthetic {owner} migration identity has no raw SQL record")
@@ -47,9 +52,10 @@ def applied_checksums(schemas: dict[str, str]) -> dict[str, list[str]]:
             transactions.add(session)
         elif statement in starts:
             owner = starts[statement]
-            if session not in transactions or session in active or owner in checksums:
+            if session not in transactions or session in preparers or owner in checksums:
                 raise ValueError(f"unbound synthetic {owner} migration transaction")
             active[session] = owner
+            preparers[session] = owner
             checksums[owner] = []
         elif statement in {"ROLLBACK", "COMMIT"}:
             transactions.discard(session)
@@ -59,6 +65,8 @@ def applied_checksums(schemas: dict[str, str]) -> dict[str, list[str]]:
                     committed[owner] = checksums[owner]
         elif owner:
             checksums[owner].append(hashlib.sha256(statement.encode("utf-8")).hexdigest())
+        elif session in preparers:
+            raise ValueError(f"unqualified SQL after synthetic {preparers[session]} migration transaction")
     return committed
 
 
@@ -96,7 +104,7 @@ def main() -> int:
             Path(__file__).resolve().parents[1],
             {"research": args.research_schema, "marketData": args.market_data_schema},
         )
-    except (OSError, KeyError, TypeError, json.JSONDecodeError):
+    except (OSError, KeyError, TypeError, RecursionError, UnicodeError, json.JSONDecodeError):
         # Never include the contents of a PostgreSQL statement log in diagnostics.
         print("synthetic PostgreSQL migration receipts are unreadable", file=sys.stderr)
         return 1

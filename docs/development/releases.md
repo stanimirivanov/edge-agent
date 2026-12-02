@@ -161,10 +161,14 @@ python3 scripts/gateway_handoff.py check-database \
 ```
 
 The check compares the reported histories with the authenticated declaration.
+A 2 MiB limit applies to each input JSON file read by `gateway_handoff.py verify`
+and `gateway_handoff.py check-database`, including the GitHub verification output.
 A v1 handoff has no database compatibility declaration. The release's image
 smoke prerequisite qualifies v2 with fresh synthetic PostgreSQL and the
 packaged Research and MarketData owner commands. Its private receipts come
 from the ordered SQL statements in successful schema preparation transactions.
+The proof checks the supervisor's fixture identity and rejects additional raw
+SQL from either preparation session through the packaged owner read.
 Production owner paths provide no durable history under this change. A GitOps
 rollback decision requires trusted target database observations and separate
 target-profile evidence. Gateway runs no migrations in the browser profile.

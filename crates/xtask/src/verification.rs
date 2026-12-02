@@ -52,6 +52,7 @@ pub(super) enum Requirement {
     Environment(&'static str),
     EnvironmentEquals(&'static str, &'static str),
     Executable(&'static str),
+    Python,
     ExecutableOrEnvironment(&'static str, &'static str),
     CommandProbe(&'static str, &'static [&'static str]),
 }
@@ -62,6 +63,7 @@ impl Requirement {
             Self::Environment(name) => format!("nonempty {name}"),
             Self::EnvironmentEquals(name, value) => format!("{name}={value}"),
             Self::Executable(name) => format!("executable {name}"),
+            Self::Python => "Python 3.11+ selected with --python or PYTHON".to_owned(),
             Self::ExecutableOrEnvironment(name, variable) => {
                 format!("executable {name} or explicit {variable}")
             }

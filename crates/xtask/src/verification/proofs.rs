@@ -140,6 +140,15 @@ const EVENT_SPINE: &[Requirement] = &[
     Requirement::Environment("EDGEAGENT_NATS_URL"),
     Requirement::Environment("EDGEAGENT_POSTGRES_URL"),
 ];
+const RESEARCH_IMAGE_DEPENDENCIES: &[Requirement] = &[
+    Requirement::CommandProbe("docker", &["version", "--format", "{{.Server.Version}}"]),
+    Requirement::Python,
+    Requirement::Environment("EDGEAGENT_RESEARCH_IMAGE"),
+    Requirement::Environment("EDGEAGENT_GATEWAY_BROWSER_IMAGE_PROOF"),
+    Requirement::Environment("EDGEAGENT_POSTGRES_URL"),
+    Requirement::Environment("EDGEAGENT_IMAGE_PROOF_POSTGRES_NONCE"),
+    Requirement::Environment("EDGEAGENT_NATS_URL"),
+];
 const OFFLINE_WORKER: Target = Target {
     package: "edgeagent-market-data",
     name: "offline_worker",
@@ -458,7 +467,7 @@ pub(super) fn checks() -> Vec<Check> {
     let mut image = suite(
         "research-image-owner",
         &RESEARCH_IMAGE_OWNER,
-        EVENT_SPINE,
+        RESEARCH_IMAGE_DEPENDENCIES,
         "Packaged Research and Gateway browser owner reads against synthetic PostgreSQL, exact migration compatibility, and bounded refusal/recovery.",
     );
     image.profiles = &["research-image-owner"];
