@@ -512,8 +512,7 @@ def smoke_images(
                 check=False, timeout=420,
             )
             if owner.returncode != 0:
-                service = "gateway/research" if os.environ.get("EDGEAGENT_GATEWAY_PROOF_PLAYWRIGHT") else "research"
-                problems.append(Problem(service, "packaged owner qualification failed"))
+                problems.append(Problem("gateway/research", "packaged owner qualification failed"))
 
         invalid = _run(
             [

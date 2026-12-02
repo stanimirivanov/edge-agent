@@ -5,7 +5,7 @@
 - A pushed `vMAJOR.MINOR.PATCH` or SemVer prerelease tag publishes all deployables declared in `deploy/images.toml`.
 - Each Linux AMD64 image is built once, published to GHCR, addressed by digest, and never rebuilt per cloud.
 - GitHub OIDC creates provenance and CycloneDX SBOM attestations. Cosign signs and verifies each image by digest.
-- Gateway adds an attested deployment handoff for the browser session profile and both Browser API schemas.
+- Gateway attests the browser session profile, both Browser API schemas and the qualified PostgreSQL owner migration pair.
 - Release automation grants write access only to packages, attestations, artifact metadata, and the ephemeral OIDC token.
 - Consumers and deployment profiles must verify the digest, workflow identity, issuer, provenance, and SBOM before promotion.
 
@@ -94,8 +94,9 @@ command and runtime identity, loopback listener and same-origin proxy, session
 storage, required owner services and configuration references. The generator
 hashes the exact published OpenAPI bytes and checks each supplied manifest.
 
-Gateway's handoff uses the v1 predicate type
-`https://github.com/stanimirivanov/edge-agent/attestations/gateway-deployment-handoff/v1`.
+Future Gateway releases use the v2 predicate type
+`https://github.com/stanimirivanov/edge-agent/attestations/gateway-deployment-handoff/v2`.
+The published v0.1.0 release uses `/v1` for the database-free qualification.
 Obtain the digest, tag, and revision from the reviewed release selection. With
 GHCR read access, retrieve and authenticate the predicate by digest:
 
@@ -107,13 +108,13 @@ gh attestation verify "oci://$image_ref" --repo "$repo" --bundle-from-oci \
   --signer-workflow "$repo/.github/workflows/release-images.yml" \
   --signer-digest "$source_revision" --source-digest "$source_revision" \
   --source-ref "refs/tags/$release_tag" --deny-self-hosted-runners \
-  --predicate-type "https://github.com/$repo/attestations/gateway-deployment-handoff/v1" \
+  --predicate-type "https://github.com/$repo/attestations/gateway-deployment-handoff/v2" \
   --format json > gateway-handoff-verification.json
 
 jq -e '
   map(.verificationResult.statement.predicate) | unique |
   if length == 1 then .[0] else error("Expected one Gateway handoff") end
-' gateway-handoff-verification.json
+' gateway-handoff-verification.json > gateway-deployment-handoff.json
 ```
 
 Check the attestation subject and predicate image and source against the
@@ -123,6 +124,55 @@ probe establishes that the local socket is bound. Target-profile dependency
 readiness, resource sizing and termination budgets require separate evidence.
 See the [Gateway handoff decision](../decisions/0141-attest-the-gateway-deployment-handoff.md)
 and [GitHub CLI verification guide](https://cli.github.com/manual/gh_attestation_verify).
+
+### PostgreSQL owner compatibility
+
+Handoff v2 adds `databaseCompatibility` with `fingerprintVersion` equal to the
+integer `1` and a `supportedPair` object. The object contains `research` and
+`marketData`, each with one `sha256:` digest followed by 64 lowercase hex
+digits. The pair applies to the two owner schemas used by the Gateway browser
+profile, including the Inbox and Outbox migrations in each schema.
+
+For fingerprint version 1, each migration identity is its crate directory name,
+a `/`, and the four-digit-numbered SQL filename. The recorded checksum is the
+lowercase hexadecimal SHA-256 of the entire SQL file in its original bytes.
+The source order is Inbox (`inbox-postgres`), Outbox (`outbox-postgres`), then
+the owner's `research-postgres` or `market-data-postgres` inventory, in
+ascending migration number within each group. The ASCII fingerprint input is
+`edgeagent.gateway.browser.postgres/v1` followed by a line feed, the exact
+owner key followed by a line feed, and one line per record in applied order.
+Each record line is its identity, one tab, the bare checksum, and one line
+feed. Hash those bytes with SHA-256 and prefix the lowercase hex digest with
+`sha256:`.
+
+An observation has `fingerprintVersion` equal to `1` and an `owners` object
+with `research` and `marketData` arrays. Each array lists every committed
+migration in order as an object containing `identity` and `sha256`. A trusted
+observer must account for the complete applied history of both selected
+schemas, including extra migrations. Missing histories, unknown checksums,
+out-of-order records, and any change to the supported pair fail the check.
+
+Use the authenticated v2 handoff extracted above and an independently obtained
+observation of the target databases:
+
+```sh
+python3 scripts/gateway_handoff.py check-database \
+  --handoff gateway-deployment-handoff.json --observation observed-postgres.json
+```
+
+The check compares the reported histories with the authenticated declaration.
+A 2 MiB limit applies to each input JSON file read by `gateway_handoff.py verify`
+and `gateway_handoff.py check-database`, including the GitHub verification output.
+A v1 handoff has no database compatibility declaration. The release's image
+smoke prerequisite qualifies v2 with fresh synthetic PostgreSQL and the
+packaged Research and MarketData owner commands. Its private receipts come
+from the ordered SQL statements in successful schema preparation transactions.
+The proof checks the supervisor's fixture identity and rejects additional raw
+SQL from either preparation session through the packaged owner read.
+Production owner paths provide no durable history under this change. A GitOps
+rollback decision requires trusted target database observations and separate
+target-profile evidence. Gateway runs no migrations in the browser profile.
+See [ADR-0142](../decisions/0142-attest-gateway-browser-database-compatibility.md).
 
 ## Failure, recovery, and rollback
 

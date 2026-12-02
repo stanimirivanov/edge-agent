@@ -127,8 +127,11 @@ to those paths. The same-origin HTTPS proxy routes the browser paths to the
 dedicated loopback listener in the Gateway pod's network namespace. See
 [ADR-0140](../decisions/0140-keep-the-gateway-browser-listener-on-pod-loopback.md).
 
-The standard container smoke gate runs both packaged executables with networking
-disabled and a read-only filesystem. For the full packaged browser journey,
+The standard container smoke gate checks both executable descriptors with
+networking disabled and a read-only filesystem. It also checks the observed
+migration pair and authorizes a synthetic Research artifact through the owners
+packaged in the Gateway image. See the [PostgreSQL compatibility contract](releases.md#postgresql-owner-compatibility).
+For the full packaged browser journey,
 run from the repository root with Docker, OpenSSL, Node.js, and the UI workspace's
 Playwright and Chromium installed.
 

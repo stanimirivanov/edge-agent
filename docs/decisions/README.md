@@ -253,3 +253,4 @@ How will the assumptions and consequences be verified?
 | [ADR-0139](0139-own-browser-sessions-in-the-gateway.md) | Accepted | Own browser sessions in the Gateway. |
 | [ADR-0140](0140-keep-the-gateway-browser-listener-on-pod-loopback.md) | Accepted | Keep the Gateway browser listener on pod loopback. |
 | [ADR-0141](0141-attest-the-gateway-deployment-handoff.md) | Accepted | Attest the Gateway deployment handoff. |
+| [ADR-0142](0142-attest-gateway-browser-database-compatibility.md) | Accepted | Attest Gateway browser database compatibility. |

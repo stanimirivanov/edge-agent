@@ -128,11 +128,22 @@ reference can refuse or produce an explicit owner-denial abstention, never an
 artifact. Repeating completed input with an unavailable owner returns the same
 receipt without a second completion/publication.
 
-The protected `research-image-owner` check can also run against an explicitly
-built `EDGEAGENT_RESEARCH_IMAGE`, isolated `EDGEAGENT_POSTGRES_URL` and
-`EDGEAGENT_NATS_URL`. The wrapper supplies fresh host binary paths and numeric
-identity, and the test owns only its schemas, streams and named Research containers.
-The image-smoke supervisor removes its dependency containers and volumes on failure.
+To repeat only the packaged owner proof with local images tagged
+`edgeagent-ci/research:test` and `edgeagent-ci/gateway:test`, run
+`python3 scripts/verify_research_image.py` as a non-root Linux user with
+Docker access and Python 3.11 or newer. The supervisor starts synthetic
+PostgreSQL and NATS and invokes the protected `research-image-owner` check
+with the image names, dependency URLs, and the selected Python interpreter.
+The process wrapper supplies fresh host binary paths and numeric identity. The
+test owns its schemas, streams and named owner containers.
+
+The focused check takes the supervisor-generated PostgreSQL fixture nonce from
+`EDGEAGENT_IMAGE_PROOF_POSTGRES_NONCE`. The process wrapper clears `PGOPTIONS`
+so the identity comes from the server. The test checks the nonce before
+preparing schemas and before it reads the private JSON statement log after the
+packaged Gateway owner read.
+
+The supervisor removes its dependency containers and volumes on failure.
 Dependency startup and port-discovery failures report the failed operation and
 exit status with the final 4000 characters of captured Docker stderr. Timeouts
 retain bounded partial diagnostics, including byte output. Cleanup still runs

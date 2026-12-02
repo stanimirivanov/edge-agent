@@ -187,7 +187,7 @@ jobs:
           subject-name: ${{ matrix.image }}
           subject-digest: ${{ steps.build.outputs.digest }}
           subject-version: ${{ needs.plan.outputs.version }}
-          predicate-type: https://github.com/stanimirivanov/edge-agent/attestations/gateway-deployment-handoff/v1
+          predicate-type: https://github.com/stanimirivanov/edge-agent/attestations/gateway-deployment-handoff/v2
           predicate-path: artifacts/gateway-deployment-handoff.json
           push-to-registry: true
       - name: Verify the Gateway deployment handoff from GHCR
@@ -204,7 +204,7 @@ jobs:
             --signer-workflow "${REPOSITORY}/.github/workflows/release-images.yml" \
             --signer-digest "${SOURCE_REVISION}" --source-digest "${SOURCE_REVISION}" \
             --source-ref "refs/tags/${RELEASE_TAG}" --deny-self-hosted-runners \
-            --predicate-type https://github.com/stanimirivanov/edge-agent/attestations/gateway-deployment-handoff/v1 \
+            --predicate-type https://github.com/stanimirivanov/edge-agent/attestations/gateway-deployment-handoff/v2 \
             --format json > "${RUNNER_TEMP}/gateway-verified.json"
           python scripts/gateway_handoff.py verify --handoff artifacts/gateway-deployment-handoff.json \
             --verification "${RUNNER_TEMP}/gateway-verified.json"
