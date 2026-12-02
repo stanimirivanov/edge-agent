@@ -43,23 +43,20 @@ fn binary(key: &str) -> Result<PathBuf> {
     }
     Ok(path)
 }
-async fn schema(
-    root: &sqlx::PgPool,
-    pg: &str,
-    name: String,
-    migrations: Vec<&'static str>,
-) -> Result<Schema> {
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {name}")))
-        .execute(root)
-        .await?;
+async fn schema(pg: &str, name: String, migrations: Vec<&'static str>) -> Result<Schema> {
     let options: sqlx::postgres::PgConnectOptions = pg.parse()?;
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(4)
         .connect_with(options.options([("search_path", name.as_str())]))
         .await?;
+    let mut tx = pool.begin().await?;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {name}")))
+        .execute(&mut *tx)
+        .await?;
     for sql in migrations {
-        sqlx::raw_sql(sql).execute(&pool).await?;
+        sqlx::raw_sql(sql).execute(&mut *tx).await?;
     }
+    tx.commit().await?;
     Ok(Schema { name, pool })
 }
 pub(super) fn address() -> Result<std::net::SocketAddr> {
@@ -67,6 +64,10 @@ pub(super) fn address() -> Result<std::net::SocketAddr> {
 }
 impl Journey {
     pub async fn new() -> Result<Self> {
+        Self::with_research_migrations(&[]).await
+    }
+
+    pub async fn with_research_migrations(extra_research: &[&'static str]) -> Result<Self> {
         let pg = std::env::var("EDGEAGENT_POSTGRES_URL")?;
         let nats = std::env::var("EDGEAGENT_NATS_URL")?;
         edgeagent_research::runtime::local(&pg, &["postgres", "postgresql"])?;
@@ -95,7 +96,6 @@ impl Journey {
             let outbox = edgeagent_outbox_postgres::PostgresOutbox::MIGRATIONS;
             let inbox = edgeagent_inbox_postgres::PostgresInbox::MIGRATIONS;
             let gateway = schema(
-                &root_pool,
                 &pg,
                 format!("gateway_{suffix}"),
                 outbox
@@ -107,7 +107,6 @@ impl Journey {
             )
             .await?;
             let research = schema(
-                &root_pool,
                 &pg,
                 format!("research_{suffix}"),
                 inbox
@@ -126,11 +125,11 @@ impl Journey {
                         edgeagent_research_postgres::explanation_completion::MIGRATION,
                         edgeagent_research_postgres::explanation_jobs::MIGRATION,
                     ])
+                    .chain(extra_research.iter().copied())
                     .collect(),
             )
             .await?;
             let projector = schema(
-                &root_pool,
                 &pg,
                 format!("projector_{suffix}"),
                 inbox

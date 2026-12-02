@@ -35,15 +35,17 @@ def main() -> int:
             from gateway_keycloak.fixture import IMAGE as KEYCLOAK_IMAGE
 
             docker("pull", KEYCLOAK_IMAGE)
-        for name, service, internal, extra in [
+        for name, service, internal, options, arguments in [
             (pg, "postgres", 5432, ["-e", "POSTGRES_USER=edgeagent", "-e",
-             "POSTGRES_PASSWORD=image-proof", "-e", "POSTGRES_DB=edgeagent"]),
-            (nats, "nats", 4222, []),
+             "POSTGRES_PASSWORD=image-proof", "-e", "POSTGRES_DB=edgeagent"],
+             ["-c", "log_destination=jsonlog", "-c", "logging_collector=on",
+              "-c", "log_statement=all", "-c", "log_parameter_max_length=0",
+              "-c", "log_rotation_age=0", "-c", "log_rotation_size=0"]),
+            (nats, "nats", 4222, [], ["-js"]),
         ]:
             owned.append(name)
             docker("run", "-d", "--name", name, "-p", f"127.0.0.1::{internal}",
-                   *extra, profiles["services"][service]["image"],
-                   *(["-js"] if service == "nats" else []))
+                   *options, profiles["services"][service]["image"], *arguments)
         pg_port, nats_port = port(pg, 5432), port(nats, 4222)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
@@ -65,12 +67,11 @@ def main() -> int:
             EDGEAGENT_POSTGRES_URL=f"postgresql://edgeagent:image-proof@127.0.0.1:{pg_port}/edgeagent",
             EDGEAGENT_NATS_URL=f"nats://127.0.0.1:{nats_port}",
             EDGEAGENT_RESEARCH_IMAGE="edgeagent-ci/research:test",
+            EDGEAGENT_GATEWAY_BROWSER_IMAGE_PROOF="edgeagent-ci/gateway:test",
         )
         if playwright_module:
             environment.update(
-                EDGEAGENT_GATEWAY_BROWSER_IMAGE_PROOF="edgeagent-ci/gateway:test",
                 EDGEAGENT_GATEWAY_PROOF_PLAYWRIGHT=str(Path(playwright_module).resolve()),
-                EDGEAGENT_GATEWAY_PROOF_PYTHON=sys.executable,
             )
         return subprocess.run(
             ["cargo", "xtask", "verify", "--check", "research-image-owner", "--python", sys.executable],

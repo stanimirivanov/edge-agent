@@ -45,11 +45,13 @@ def main() -> int:
         return 1
     test_args = sys.argv[1:]
     if len(test_args) > 5 and test_args[5] == "image_owner":
-        if not os.environ.get("EDGEAGENT_RESEARCH_IMAGE"):
-            print("required process prerequisite unavailable: EDGEAGENT_RESEARCH_IMAGE", file=sys.stderr)
-            return 1
+        for name in ("EDGEAGENT_RESEARCH_IMAGE", "EDGEAGENT_GATEWAY_BROWSER_IMAGE_PROOF"):
+            if not os.environ.get(name):
+                print(f"required process prerequisite unavailable: {name}", file=sys.stderr)
+                return 1
         environment["EDGEAGENT_IMAGE_UID"] = str(os.getuid())
         environment["EDGEAGENT_IMAGE_GID"] = str(os.getgid())
+        environment["EDGEAGENT_GATEWAY_PROOF_PYTHON"] = sys.executable
     if test_args[:5] != ["test", "--locked", "-p", "edgeagent-research", "--test"] or (
         len(test_args) < 6 or test_args[5] not in {"processes", "image_owner"}
     ):

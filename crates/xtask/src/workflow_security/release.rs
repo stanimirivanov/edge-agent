@@ -12,14 +12,14 @@ const ATTEST_VERIFY: &str = "gh attestation verify \"oci://${IMAGE}@${DIGEST}\" 
 
 const GATEWAY_ONLY: &str = "matrix.service == 'gateway'";
 pub(super) const HANDOFF_TYPE: &str =
-    "https://github.com/stanimirivanov/edge-agent/attestations/gateway-deployment-handoff/v1";
+    "https://github.com/stanimirivanov/edge-agent/attestations/gateway-deployment-handoff/v2";
 pub(super) const HANDOFF_PATH: &str = "artifacts/gateway-deployment-handoff.json";
 const HANDOFF_WRITE: &str = r#"python scripts/gateway_handoff.py write --image "${IMAGE}" --digest "${DIGEST}" --repository "${REPOSITORY}" --tag "${RELEASE_TAG}" --source-revision "${SOURCE_REVISION}" --output artifacts/gateway-deployment-handoff.json"#;
 const HANDOFF_VERIFY: &str = r#"gh attestation verify "oci://${IMAGE}@${DIGEST}" --repo "${REPOSITORY}" --bundle-from-oci \
   --signer-workflow "${REPOSITORY}/.github/workflows/release-images.yml" \
   --signer-digest "${SOURCE_REVISION}" --source-digest "${SOURCE_REVISION}" \
   --source-ref "refs/tags/${RELEASE_TAG}" --deny-self-hosted-runners \
-  --predicate-type https://github.com/stanimirivanov/edge-agent/attestations/gateway-deployment-handoff/v1 \
+  --predicate-type https://github.com/stanimirivanov/edge-agent/attestations/gateway-deployment-handoff/v2 \
   --format json > "${RUNNER_TEMP}/gateway-verified.json"
 python scripts/gateway_handoff.py verify --handoff artifacts/gateway-deployment-handoff.json \
   --verification "${RUNNER_TEMP}/gateway-verified.json""#;

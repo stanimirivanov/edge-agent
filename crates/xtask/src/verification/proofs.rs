@@ -459,7 +459,7 @@ pub(super) fn checks() -> Vec<Check> {
         "research-image-owner",
         &RESEARCH_IMAGE_OWNER,
         EVENT_SPINE,
-        "Packaged Research owner executable, actual retained evidence and bounded refusal/recovery; local Docker profile only.",
+        "Packaged Research and Gateway browser owner reads against synthetic PostgreSQL, exact migration compatibility, and bounded refusal/recovery.",
     );
     image.profiles = &["research-image-owner"];
     vec![

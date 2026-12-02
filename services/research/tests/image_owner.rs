@@ -12,17 +12,11 @@ use std::{
 };
 use tokio::io::AsyncWriteExt as _;
 
-async fn image(
-    h: &Journey,
-    input: &[u8],
-    owner: &str,
-    acquisition: &str,
-) -> Result<std::process::Output> {
+fn docker_owner(h: &Journey, name: &str) -> Result<tokio::process::Command> {
     let uid = std::env::var("EDGEAGENT_IMAGE_UID")?;
     if uid == "0" {
         return Err("image proof requires a non-root host identity".into());
     }
-    let name = format!("edgeagent-owner-{}", h.research.name);
     let mut command = tokio::process::Command::new("docker");
     command
         .args([
@@ -36,18 +30,24 @@ async fn image(
             "--user",
         ])
         .arg(format!("{uid}:{}", std::env::var("EDGEAGENT_IMAGE_GID")?))
-        .args(["--name", &name]);
+        .args(["--name", name, "--mount"])
+        .arg(format!("type=bind,src={0},dst={0}", h.root.display()));
+    Ok(command)
+}
+
+async fn image(
+    h: &Journey,
+    input: &[u8],
+    owner: &str,
+    acquisition: &str,
+) -> Result<std::process::Output> {
+    let name = format!("edgeagent-owner-{}", h.research.name);
+    let mut command = docker_owner(h, &name)?;
     // Mount only invented owner state and canonical configuration, never executables.
-    for (path, options) in [
-        (&h.root, ""),
-        (&h.root.with_extension("execution.json"), ",readonly"),
-    ] {
-        command.arg("--mount").arg(format!(
-            "type=bind,src={},dst={}{options}",
-            path.display(),
-            path.display()
-        ));
-    }
+    command.arg("--mount").arg(format!(
+        "type=bind,src={0},dst={0},readonly",
+        h.root.with_extension("execution.json").display(),
+    ));
     let configured = h.command("research", "offline-once")?;
     for (key, value) in configured.as_std().get_envs() {
         if let Some(value) = value {
@@ -58,7 +58,16 @@ async fn image(
         .env("EDGEAGENT_RESEARCH_OWNER_BINARY", owner)
         .env("EDGEAGENT_RESEARCH_OWNER_ACQUISITION", acquisition)
         .arg(std::env::var("EDGEAGENT_RESEARCH_IMAGE")?)
-        .arg("offline-once")
+        .arg("offline-once");
+    run_owner(command, &name, input).await
+}
+
+async fn run_owner(
+    mut command: tokio::process::Command,
+    name: &str,
+    input: &[u8],
+) -> Result<std::process::Output> {
+    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -80,11 +89,47 @@ async fn image(
     let _ = tokio::time::timeout(
         Duration::from_secs(5),
         tokio::process::Command::new("docker")
-            .args(["rm", "-f", &name])
+            .args(["rm", "-f", name])
             .output(),
     )
     .await;
     result?
+}
+
+async fn qualify_database(h: &Journey) -> Result {
+    // The test runner enables private JSON statement logs on its disposable PostgreSQL.
+    const MAX_LOG_BYTES: i64 = 16 * 1024 * 1024;
+    let log: Option<String> =
+        sqlx::query_scalar("SELECT pg_read_file(pg_current_logfile('jsonlog'), 0, $1, true)")
+            .bind(MAX_LOG_BYTES + 1)
+            .fetch_one(&h.research.pool)
+            .await
+            .map_err(|_| "synthetic PostgreSQL migration receipts are unavailable")?;
+    let log = log.ok_or("synthetic PostgreSQL migration receipts are missing")?;
+    if i64::try_from(log.len())? > MAX_LOG_BYTES {
+        return Err(
+            "synthetic PostgreSQL migration receipts exceed the qualification limit".into(),
+        );
+    }
+    let script =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/qualify_gateway_database.py");
+    let mut child = tokio::process::Command::new(std::env::var("EDGEAGENT_GATEWAY_PROOF_PYTHON")?)
+        .arg(script)
+        .args([&h.research.name, &h.md_schema])
+        .stdin(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut stdin = child.stdin.take().ok_or("migration receipt input")?;
+        let written = stdin.write_all(log.as_bytes()).await;
+        drop(stdin);
+        if !child.wait().await?.success() {
+            return Err("packaged Gateway database compatibility qualification failed".into());
+        }
+        written?;
+        Ok(())
+    })
+    .await?
 }
 
 async fn browser(h: &Journey, artifact: &ResearchArtifact, image: &str) -> Result {
@@ -101,9 +146,6 @@ async fn browser(h: &Journey, artifact: &ResearchArtifact, image: &str) -> Resul
         "browser_contract": manifest["sha256"],
         "subject": {"kind":"artifact","request_id":artifact.request.request_id,"digest":digest},
     });
-    sqlx::raw_sql(edgeagent_research_postgres::browser_outcome::MIGRATION)
-        .execute(&h.research.pool)
-        .await?;
     h.input(
         "research",
         "offline-browser-outcome-grant",
@@ -127,6 +169,43 @@ async fn browser(h: &Journey, artifact: &ResearchArtifact, image: &str) -> Resul
         &review_input,
     )
     .await?;
+    let name = format!("edgeagent-browser-owner-{}", h.research.name);
+    let mut command = docker_owner(h, &name)?;
+    let contract = manifest["sha256"]
+        .as_str()
+        .ok_or("missing browser contract pin")?;
+    for (key, value) in [
+        ("EDGEAGENT_POSTGRES_URL", h.pg.as_str()),
+        ("EDGEAGENT_RESEARCH_SCHEMA", h.research.name.as_str()),
+        ("EDGEAGENT_RESEARCH_SCOPE", artifact.request.scope.as_str()),
+        ("EDGEAGENT_RESEARCH_BROWSER_AUDIENCE", audience),
+        ("EDGEAGENT_RESEARCH_BROWSER_CONTRACT", contract),
+        (
+            "EDGEAGENT_RESEARCH_OWNER_BINARY",
+            "/edgeagent-owner/edgeagent-market-data",
+        ),
+        (
+            "EDGEAGENT_RESEARCH_OWNER_ROOT",
+            h.root.to_str().ok_or("owner root")?,
+        ),
+        ("EDGEAGENT_RESEARCH_OWNER_DATABASE_URL", h.pg.as_str()),
+    ] {
+        command.arg("--env").arg(key).env(key, value);
+    }
+    command
+        .args(["--entrypoint", "/edgeagent-owner/edgeagent-research"])
+        .arg(image)
+        .arg("offline-browser-outcome-authorize");
+    let output = run_owner(command, &name, &serde_json::to_vec(&read)?).await?;
+    assert!(
+        output.status.success() && output.stdout.is_empty(),
+        "packaged browser owner refused the granted artifact (status {})",
+        output.status
+    );
+
+    let Some(playwright) = std::env::var_os("EDGEAGENT_GATEWAY_PROOF_PLAYWRIGHT") else {
+        return Ok(());
+    };
     h.run("research", "offline-relay", &[]).await?;
     for _ in 0..2 {
         h.run("projector", "offline-worker", &[]).await?;
@@ -164,7 +243,7 @@ async fn browser(h: &Journey, artifact: &ResearchArtifact, image: &str) -> Resul
             .args(["--gateway-image", image, "--prepared-profile"])
             .arg(profile)
             .arg("--playwright-module")
-            .arg(std::env::var("EDGEAGENT_GATEWAY_PROOF_PLAYWRIGHT")?)
+            .arg(playwright)
             .kill_on_drop(true)
             .status(),
     )
@@ -177,9 +256,17 @@ async fn browser(h: &Journey, artifact: &ResearchArtifact, image: &str) -> Resul
 #[ignore = "requires built Research image and isolated PostgreSQL/NATS through image-smoke"]
 async fn packaged_owner_read_completes_and_foreign_evidence_fails_closed() -> Result {
     for foreign in [false, true] {
-        let mut h = Journey::new().await?;
+        let mut h = Journey::with_research_migrations(&[
+            edgeagent_research_postgres::explanation_qualification::MIGRATION,
+            edgeagent_research_postgres::explanation_attempts::DEADLINE_MIGRATION,
+            edgeagent_research_postgres::browser_outcome::MIGRATION,
+        ])
+        .await?;
         let tested = AssertUnwindSafe(async {
             h.seed_history().await?;
+            if !foreign {
+                qualify_database(&h).await?;
+            }
             h.start_servers().await?;
             let request = h.intent(5)?;
             assert_eq!(h.request("POST", "/v1/research-requests", &serde_json::to_vec(&request)?).await?.0, 202);
@@ -219,9 +306,8 @@ async fn packaged_owner_read_completes_and_foreign_evidence_fails_closed() -> Re
                     .fetch_one(&h.research.pool).await?, 1);
                 assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM edgeagent_message_outbox")
                     .fetch_one(&h.research.pool).await?, 2);
-                if let Ok(gateway) = std::env::var("EDGEAGENT_GATEWAY_BROWSER_IMAGE_PROOF") {
-                    browser(&h, &artifact, &gateway).await?;
-                }
+                let gateway = std::env::var("EDGEAGENT_GATEWAY_BROWSER_IMAGE_PROOF")?;
+                browser(&h, &artifact, &gateway).await?;
             }
             Ok(())
         }).catch_unwind().await;

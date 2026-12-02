@@ -11,12 +11,16 @@ import re
 import sys
 import tomllib
 
+from gateway_database_compatibility import check_observation, declaration, validate_declaration
 from prepare_release import build_release_plan
 
 
-PREDICATE_TYPE = (
-    "https://github.com/stanimirivanov/edge-agent/attestations/gateway-deployment-handoff/v1"
-)
+SCHEMA_VERSION = 2
+PREDICATE_TYPES = {
+    version: f"https://github.com/stanimirivanov/edge-agent/attestations/gateway-deployment-handoff/v{version}"
+    for version in (1, SCHEMA_VERSION)
+}
+PREDICATE_TYPE = PREDICATE_TYPES[SCHEMA_VERSION]
 CONTRACT_VERSION = "1.0.0"
 
 
@@ -65,7 +69,7 @@ def build_handoff(root: Path, args: argparse.Namespace) -> dict:
     } or arguments != ["serve-browser"]:
         raise ValueError("expected the complete Gateway browser runtime requirements")
     return {
-        "schemaVersion": 1,
+        "schemaVersion": SCHEMA_VERSION,
         "component": inventory["images"]["gateway"]["component"],
         "source": {
             "repository": f"https://github.com/{args.repository}",
@@ -73,19 +77,37 @@ def build_handoff(root: Path, args: argparse.Namespace) -> dict:
             "tag": args.tag,
         },
         "image": {"repository": args.image, "digest": args.digest, "platform": policy["platform"]},
+        "databaseCompatibility": declaration(root),
         "browserApiContracts": [schema_pin(root, name) for name in ("research-outcome", "session")],
         "runtime": {**runtime, "command": [build["entrypoint"], *arguments],
                     "runAsUser": user, "runAsGroup": group},
     }
 
 
+def read_unique_json(path: Path) -> object:
+    def unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError("Gateway evidence has duplicate JSON fields")
+        return fields
+
+    return json.loads(path.read_bytes(), object_pairs_hook=unique_fields)
+
+
 def check_verified_handoff(handoff_path: Path, verification_path: Path) -> None:
     """Compare the predicate and subject after the workflow's cryptographic gate."""
-    expected = json.loads(handoff_path.read_bytes())
+    expected = read_unique_json(handoff_path)
+    version = expected["schemaVersion"]
+    if type(version) is not int or version not in PREDICATE_TYPES:
+        raise ValueError("unsupported Gateway handoff schema version")
+    if version == SCHEMA_VERSION:
+        validate_declaration(expected.get("databaseCompatibility"))
+    elif "databaseCompatibility" in expected:
+        raise ValueError("Gateway handoff v1 does not declare database compatibility")
     wanted = json.dumps(expected, sort_keys=True, allow_nan=False)
     image = expected["image"]
     digest = image["digest"].removeprefix("sha256:")
-    results = json.loads(verification_path.read_bytes())
+    results = read_unique_json(verification_path)
     mismatch = "verified attestation does not match the Gateway handoff and image subject"
     if not isinstance(results, list) or not results:
         raise ValueError(mismatch)
@@ -93,7 +115,7 @@ def check_verified_handoff(handoff_path: Path, verification_path: Path) -> None:
         statement = result["verificationResult"]["statement"]
         subjects = statement["subject"]
         if not (
-            statement["predicateType"] == PREDICATE_TYPE
+            statement["predicateType"] == PREDICATE_TYPES[version]
             and len(subjects) == 1
             and subjects[0]["name"] == image["repository"]
             and subjects[0]["digest"] == {"sha256": digest}
@@ -113,6 +135,9 @@ def main(argv: list[str] | None = None) -> int:
     verify = commands.add_parser("verify", help="compare trusted verifier output to the predicate")
     verify.add_argument("--handoff", type=Path, required=True)
     verify.add_argument("--verification", type=Path, required=True)
+    database = commands.add_parser("check-database", help="compare an independently observed database state to an authenticated handoff")
+    database.add_argument("--handoff", type=Path, required=True)
+    database.add_argument("--observation", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "write":
@@ -121,9 +146,19 @@ def main(argv: list[str] | None = None) -> int:
             args.output.write_text(
                 json.dumps(handoff, indent=2, sort_keys=True) + "\n", encoding="utf-8",
             )
-        else:
+        elif args.command == "verify":
             check_verified_handoff(args.handoff, args.verification)
             print("OK: verified Gateway handoff matches the generated predicate and OCI subject")
+        else:
+            handoff = read_unique_json(args.handoff)
+            if (
+                not isinstance(handoff, dict)
+                or type(handoff.get("schemaVersion")) is not int
+                or handoff["schemaVersion"] != SCHEMA_VERSION
+            ):
+                raise ValueError("database compatibility requires a Gateway handoff v2")
+            check_observation(handoff.get("databaseCompatibility"), read_unique_json(args.observation))
+            print("OK: observed PostgreSQL owner migration histories match the supported pair")
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"Gateway handoff failed: {error}", file=sys.stderr)
         return 1
